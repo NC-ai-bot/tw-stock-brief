@@ -12,11 +12,11 @@
     null
    ],
    "stop_now": 20.98,
-   "days": 22,
-   "last": 21.85,
-   "ret": 5.81,
-   "prev_close": 21.85,
-   "stop_dist": 4.16,
+   "days": 23,
+   "last": 21.65,
+   "ret": 4.84,
+   "prev_close": 21.65,
+   "stop_dist": 3.21,
    "ref": 20.65,
    "cap": 20.81,
    "lot": 20650,
@@ -36,11 +36,11 @@
     null
    ],
    "stop_now": 344.41,
-   "days": 19,
-   "last": 385.0,
-   "ret": 19.38,
-   "prev_close": 385.0,
-   "stop_dist": 11.79,
+   "days": 20,
+   "last": 380.5,
+   "ret": 17.98,
+   "prev_close": 380.5,
+   "stop_dist": 10.48,
    "ref": 339.5,
    "cap": 344.59,
    "lot": 339500,
@@ -483,6 +483,12 @@
   {
    "date": "2026-12-02",
    "eq": 0.87735,
+   "n": 2,
+   "acct": "slot"
+  },
+  {
+   "date": "2026-12-03",
+   "eq": 0.875521,
    "n": 2,
    "acct": "slot"
   }
