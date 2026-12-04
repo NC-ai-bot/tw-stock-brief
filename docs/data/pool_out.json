@@ -1,5 +1,5 @@
 {
- "date": "2026-12-03",
+ "date": "2026-12-04",
  "bull": false,
  "max_new": 1,
  "paused": false,
@@ -18,11 +18,11 @@
     null
    ],
    "stop_now": 20.98,
-   "days": 23,
-   "last": 21.65,
-   "ret": 4.84,
-   "prev_close": 21.65,
-   "stop_dist": 3.21,
+   "days": 24,
+   "last": 21.15,
+   "ret": 2.42,
+   "prev_close": 21.15,
+   "stop_dist": 0.83,
    "ref": 20.65,
    "cap": 20.81,
    "lot": 20650,
@@ -42,11 +42,11 @@
     null
    ],
    "stop_now": 344.41,
-   "days": 20,
-   "last": 380.5,
-   "ret": 17.98,
-   "prev_close": 380.5,
-   "stop_dist": 10.48,
+   "days": 21,
+   "last": 375.5,
+   "ret": 16.43,
+   "prev_close": 375.5,
+   "stop_dist": 9.03,
    "ref": 339.5,
    "cap": 344.59,
    "lot": 339500,
@@ -55,7 +55,13 @@
    "fill_how": "開盤"
   }
  ],
- "risk": [],
+ "risk": [
+  {
+   "code": "2610",
+   "name": "華航",
+   "text": "距出場線 20.98 只剩 +0.83%"
+  }
+ ],
  "unfilled": [],
  "params": {
   "hold": 20,
@@ -84,13 +90,13 @@
   "start": "2026-10-14",
   "closed": 17,
   "open": 2,
-  "cum": -12.45,
+  "cum": -12.77,
   "avg": -7.43,
   "hit": 6,
   "stop_rate": 100,
   "win_avg": 1.65,
   "loss_avg": -8.0,
-  "bench": -12.21
+  "bench": -14.69
  },
  "ev": {
   "n": 532,
