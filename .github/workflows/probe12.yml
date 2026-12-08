@@ -1,0 +1,20 @@
+name: probe12
+on: workflow_dispatch
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          NOW=$(date +%s)
+          for s in TWS:2330:STOCK TWS:TSE01:INDEX TWS:OTC01:INDEX TWS:6488:STOCK TWS:0050:STOCK; do
+            curl -s -m 20 -D h.txt "https://ws.api.cnyes.com/ws/api/v1/charting/history?symbol=$s&resolution=1&from=$NOW&to=$((NOW-5*86400))" > c.json
+            echo "== $s $(grep -i 'access-control-allow-origin' h.txt | tr -d '\r')"
+            python3 -c "
+import json,datetime,collections
+d=(json.load(open('c.json')).get('data') or {}); t=d.get('t') or []
+f=lambda x:(datetime.datetime.utcfromtimestamp(x)+datetime.timedelta(hours=8)).strftime('%m-%d %H:%M')
+print(len(t), f(min(t)) if t else '', f(max(t)) if t else '', 'dup', len(t)-len(set(t)), {k:(len(v) if isinstance(v,list) else v) for k,v in d.items() if k!='quote'})
+days=collections.Counter(f(x)[:5] for x in t); print(dict(days))
+print(sorted(zip(t,d.get('c',[]),d.get('v',[])))[:2], sorted(zip(t,d.get('c',[]),d.get('v',[])))[-2:])
+"
+          done
