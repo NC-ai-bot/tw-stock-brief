@@ -465,7 +465,7 @@
     const x = t => padL + (Math.min(tmax, Math.max(tmin, sec(t))) - tmin) / (tmax - tmin) * pw, y = v => padT + (hi - v) / (hi - lo) * ph;
     ctx.clearRect(0, 0, W, H); ctx.font = '10px ' + css.getPropertyValue('--sans'); ctx.textBaseline = 'middle';
     ctx.strokeStyle = col('--line'); ctx.lineWidth = 1; S.grid.forEach(s => { const px = padL + (s - tmin) / (tmax - tmin) * pw; ctx.beginPath(); ctx.moveTo(px, padT); ctx.lineTo(px, padT + ph); ctx.stroke(); });
-    ctx.fillStyle = col('--muted'); ctx.textAlign = 'center'; ctx.textBaseline = 'top'; S.labels.forEach(([sv, t]) => ctx.fillText(t, Math.min(padL + pw - 10, Math.max(padL + 10, padL + (sv - tmin) / (tmax - tmin) * pw)), padT + ph + 3));
+    ctx.fillStyle = col('--muted'); ctx.textAlign = 'center'; ctx.textBaseline = 'top'; { let lastR = -1e9; S.labels.forEach(([sv, t], i) => { const x = Math.min(padL + pw - 10, Math.max(padL + 10, padL + (sv - tmin) / (tmax - tmin) * pw)); const w = ctx.measureText(t).width; const isLast = i === S.labels.length - 1; if (!isLast && i + 1 < S.labels.length) { const [sv2, t2] = S.labels[S.labels.length - 1]; const xl = Math.min(padL + pw - 10, Math.max(padL + 10, padL + (sv2 - tmin) / (tmax - tmin) * pw)); if (x + w / 2 + 4 > xl - ctx.measureText(t2).width / 2) return; } if (x - w / 2 < lastR + 4) return; ctx.fillText(t, x, padT + ph + 3); lastR = x + w / 2; }); } // 窄的時候略過會跟最後一個標籤（13:30）撞在一起的
     ctx.setLineDash([3, 3]); ctx.strokeStyle = '#d4a017'; ctx.beginPath(); ctx.moveTo(padL, y(prev)); ctx.lineTo(padL + pw, y(prev)); ctx.stroke(); ctx.setLineDash([]);
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#d4a017'; ctx.fillText(fmtP(prev), padL + pw + 3, y(prev));
     ctx.fillStyle = col('--up'); ctx.fillText('+' + (span / prev * 100).toFixed(1) + '%', padL + pw + 3, padT + 4); ctx.fillStyle = col('--down'); ctx.fillText('-' + (span / prev * 100).toFixed(1) + '%', padL + pw + 3, padT + ph - 4);
@@ -477,7 +477,55 @@
     ctx.lineTo(lx, y(prev)); ctx.lineTo(x(ticks[0][0]), y(prev)); ctx.closePath(); ctx.fillStyle = color; ctx.globalAlpha = 0.12; ctx.fill(); ctx.globalAlpha = 1;
     ctx.fillStyle = color; ctx.beginPath(); ctx.arc(lx, y(last), 2.5, 0, Math.PI * 2); ctx.fill();
   }
-  function drawAllTL(root) { (root || document).querySelectorAll('canvas.tl').forEach(drawTL); }
+  function drawAllTL(root) { (root || document).querySelectorAll('canvas.tl').forEach(cv => { drawTL(cv); cnFill(cv.dataset.tl); }); }
+  // ---------- 分時備援：鉅亨 1 分 K（瀏覽器直接抓，鉅亨允許跨網域） ----------
+  // 12 月起伺服器（Cloudflare 免費方案）每分鐘存分時常常失敗，12/5 整天沒有、12/8 只剩 4 筆。分時不足時改用鉅亨的 1 分 K 補齊。
+  const CN = { at: {}, busy: new Set(), q: [] };
+  function tlExpected() { const t = tpeNow(); const hm = t.getHours() * 60 + t.getMinutes(); return tlWantDay() !== 'last' && hm < 13 * 60 + 30 ? Math.max(0, hm - 9 * 60) : 270; }
+  function cnFill(code) {
+    if (!code || code === 'FUT' || code === 'FUTN') return;
+    const have = (LIVE.ticks[code] || []).length, exp = tlExpected();
+    if (exp < 5 || have >= exp * 0.8) return;
+    const tn = tpeNow(); const open = tlWantDay() !== 'last' && tn.getHours() * 60 + tn.getMinutes() < 13 * 60 + 35;
+    if (Date.now() - (CN.at[code] || 0) < (open ? 60000 : 600000) || CN.busy.has(code) || CN.q.includes(code)) return;
+    CN.q.push(code); cnPump();
+  }
+  function cnPump() {
+    while (CN.busy.size < 4 && CN.q.length) {
+      const code = CN.q.shift(); CN.busy.add(code); CN.at[code] = Date.now();
+      cnTicks(code).then(r => { if (r) cnMerge(code, r); }).catch(() => {}).finally(() => { CN.busy.delete(code); cnPump(); });
+    }
+  }
+  async function cnTicks(code) {
+    const idx = code === 'TSE01' || code === 'OTC01'; const sym = idx ? `TWS:${code}:INDEX` : `TWS:${code}:STOCK`;
+    const now = Math.floor(Date.now() / 1000);
+    const r = await fetch(`https://ws.api.cnyes.com/ws/api/v1/charting/history?symbol=${sym}&resolution=1&from=${now}&to=${now - 6 * 86400}`, { cache: 'no-store' });
+    if (!r.ok) return null; const d = ((await r.json()) || {}).data || {}; const T = d.t || [];
+    if (!T.length || new Set(T).size !== T.length) return null; // 混到別的商品（同一時間好幾筆）就不用
+    const rows = T.map((t, i) => ({ t, c: d.c[i], v: (d.v || [])[i] })).filter(x => x.c != null && x.c > 0).sort((a, b) => a.t - b.t);
+    if (!rows.length) return null;
+    const ds = x => new Date(x.t * 1000 + 8 * 3600000).toISOString();
+    const date = ds(rows[rows.length - 1]).slice(0, 10).replace(/-/g, '');
+    let cum = 0; const ticks = [];
+    rows.forEach(x => { const iso = ds(x); if (iso.slice(0, 10).replace(/-/g, '') !== date) return; const hm = iso.slice(11, 16); if (hm < '09:00' || hm > '13:33') return; cum += x.v || 0; ticks.push([hm + ':00', x.c, idx ? null : cum]); });
+    return ticks.length ? { date, ticks } : null;
+  }
+  function cnMerge(code, r) {
+    const want = tlWantDay();
+    if (want !== 'last' && r.date !== want) return;            // 今天的走勢只收今天的
+    const cur = LIVE.tlDate || (LIVE.tlDay && LIVE.tlDay !== 'last' ? LIVE.tlDay : null);
+    if (cur && r.date < cur) return;
+    if (cur && r.date > cur) { const keep = { FUT: LIVE.ticks.FUT, FUTN: LIVE.ticks.FUTN }; LIVE.ticks = {}; if (keep.FUT) LIVE.ticks.FUT = keep.FUT; if (keep.FUTN) LIVE.ticks.FUTN = keep.FUTN; } // 伺服器給的是更舊的一天（例如那天整天沒存到）：整批換成鉅亨這一天
+    LIVE.tlDate = r.date;
+    // 鉅亨每分鐘一筆、時間是那一分鐘的開始；跟伺服器的成交時間（含秒）混在一起時，同一分鐘只留一筆
+    const m = new Map(); r.ticks.forEach(t => m.set(t[0].slice(0, 5), t)); (LIVE.ticks[code] || []).forEach(t => { const k = t[0].slice(0, 5); if (!m.has(k)) m.set(k, t); });
+    const n0 = (LIVE.ticks[code] || []).length;
+    LIVE.ticks[code] = [...m.values()].sort((a, b) => a[0] < b[0] ? -1 : 1);
+    if (LIVE.ticks[code].length === n0) return;
+    tlSaved = 0; saveTicks();
+    document.querySelectorAll(`canvas.tl[data-tl="${code}"]`).forEach(cv => { drawTL(cv); const cap = cv.nextElementSibling; if (cap && cap.classList.contains('tlcap')) cap.textContent = `${tlDayLabel()}分時走勢（${LIVE.ticks[code].length} 筆）`; });
+    if (!$('#chart').hidden && K.period === 'T' && K.code === code) drawChart();
+  }
   // ---------- 自選股（存在這支手機的 localStorage，每個使用者各自一份，不經過伺服器） ----------
   const MY = { codes: [] };
   function myLoad() { try { const a = JSON.parse(localStorage.getItem('my-watch') || '[]'); MY.codes = Array.isArray(a) ? a.filter(c => typeof c === 'string').slice(0, 30) : []; } catch (e) { MY.codes = []; } }
@@ -665,6 +713,7 @@
         try { const r = await fetch('data/tl/last.json', { cache: 'no-store' }); if (r.ok) { const s = await r.json(); if (hasTicks(s)) j = s; } } catch (e) {}
       }
       if (!j) return;
+      if (want === 'last' && LIVE.tlDate && j._date && j._date < LIVE.tlDate) { tlServerDay = want; LIVE.tlDay = want; (LIVE.tlLoaded = LIVE.tlLoaded || new Set()); codes.forEach(c => LIVE.tlLoaded.add(c)); if (j.FUTN) nightPut(j._nightDate || null, j.FUTN); return; } // 鉅亨已經補到比伺服器更新的一天：不要拿舊的蓋回去
       tlServerDay = want; LIVE.tlDay = want; LIVE.tlDate = j._date || null; (LIVE.tlLoaded = LIVE.tlLoaded || new Set()); codes.forEach(c => LIVE.tlLoaded.add(c));
       Object.keys(j).filter(k => !k.startsWith('_')).forEach(code => { if (code === 'FUTN') { nightPut(j._nightDate || null, j.FUTN); return; } const m = new Map(); (LIVE.ticks[code] || []).forEach(t => m.set(t[0], t)); (j[code] || []).forEach(t => { if (!m.has(t[0])) m.set(t[0], t); }); const key = t => (code === 'FUTN' && t < '12') ? '2' + t : '1' + t; LIVE.ticks[code] = [...m.values()].sort((a, b) => key(a[0]) < key(b[0]) ? -1 : 1); }); // 夜盤跨午夜：凌晨排在後面
       tlSaved = 0; saveTicks();
@@ -1223,7 +1272,7 @@
   function drawChart() {
     const s = K.series; if (!s) return;
     $('#chart').classList.toggle('tmode', K.period === 'T');
-    if (K.period === 'T') return drawTimeline(s);
+    if (K.period === 'T') { cnFill(K.code); return drawTimeline(s); }
     const cv = $('#ccanvas'), wrap = cv.parentElement;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const W = wrap.clientWidth, H = Math.max(440, Math.min(680, Math.round(W * 1.4)));
