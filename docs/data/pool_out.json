@@ -1,11 +1,10 @@
 {
- "date": "2026-12-08",
+ "date": "2026-12-09",
  "bull": false,
  "max_new": 1,
  "paused": false,
  "new": [],
- "exits": [],
- "holding": [
+ "exits": [
   {
    "code": "2610",
    "name": "華航",
@@ -17,19 +16,24 @@
     "ST",
     null
    ],
-   "stop_now": 20.98,
-   "days": 26,
-   "last": 21.15,
-   "ret": 2.42,
-   "prev_close": 21.15,
-   "stop_dist": 0.83,
+   "stop_now": 23.03,
+   "days": 27,
+   "last": 20.3,
+   "ret": -1.69,
+   "prev_close": 20.3,
+   "stop_dist": -11.86,
    "ref": 20.65,
    "cap": 20.81,
    "lot": 20650,
    "status": "filled",
    "fill_date": "2026-11-03",
-   "fill_how": "開盤"
-  },
+   "fill_how": "開盤",
+   "exit_date": "2026-12-09",
+   "exit": 20.3,
+   "why": "stop"
+  }
+ ],
+ "holding": [
   {
    "code": "1476",
    "name": "儒鴻",
@@ -42,11 +46,11 @@
     null
    ],
    "stop_now": 344.41,
-   "days": 23,
-   "last": 401.5,
-   "ret": 24.5,
-   "prev_close": 401.5,
-   "stop_dist": 16.58,
+   "days": 24,
+   "last": 389.5,
+   "ret": 20.78,
+   "prev_close": 389.5,
+   "stop_dist": 13.09,
    "ref": 339.5,
    "cap": 344.59,
    "lot": 339500,
@@ -55,13 +59,7 @@
    "fill_how": "開盤"
   }
  ],
- "risk": [
-  {
-   "code": "2610",
-   "name": "華航",
-   "text": "距出場線 20.98 只剩 +0.83%"
-  }
- ],
+ "risk": [],
  "unfilled": [],
  "params": {
   "hold": 20,
@@ -88,15 +86,15 @@
  },
  "summary": {
   "start": "2026-10-14",
-  "closed": 17,
-  "open": 2,
-  "cum": -12.14,
-  "avg": -7.43,
+  "closed": 18,
+  "open": 1,
+  "cum": -12.79,
+  "avg": -7.11,
   "hit": 6,
   "stop_rate": 100,
   "win_avg": 1.65,
-  "loss_avg": -8.0,
-  "bench": -19.2
+  "loss_avg": -7.63,
+  "bench": -19.96
  },
  "ev": {
   "n": 532,
