@@ -1,38 +1,10 @@
 {
- "date": "2026-12-09",
+ "date": "2026-12-10",
  "bull": false,
  "max_new": 1,
  "paused": false,
  "new": [],
- "exits": [
-  {
-   "code": "2610",
-   "name": "華航",
-   "sector": "航空運輸",
-   "group": "回檔站回",
-   "entry_date": "2026-11-02",
-   "entry": 20.65,
-   "stop": [
-    "ST",
-    null
-   ],
-   "stop_now": 23.03,
-   "days": 27,
-   "last": 20.3,
-   "ret": -1.69,
-   "prev_close": 20.3,
-   "stop_dist": -11.86,
-   "ref": 20.65,
-   "cap": 20.81,
-   "lot": 20650,
-   "status": "filled",
-   "fill_date": "2026-11-03",
-   "fill_how": "開盤",
-   "exit_date": "2026-12-09",
-   "exit": 20.3,
-   "why": "stop"
-  }
- ],
+ "exits": [],
  "holding": [
   {
    "code": "1476",
@@ -46,11 +18,11 @@
     null
    ],
    "stop_now": 344.41,
-   "days": 24,
-   "last": 389.5,
-   "ret": 20.78,
-   "prev_close": 389.5,
-   "stop_dist": 13.09,
+   "days": 25,
+   "last": 389.0,
+   "ret": 20.62,
+   "prev_close": 389.0,
+   "stop_dist": 12.95,
    "ref": 339.5,
    "cap": 344.59,
    "lot": 339500,
@@ -88,13 +60,13 @@
   "start": "2026-10-14",
   "closed": 18,
   "open": 1,
-  "cum": -12.79,
+  "cum": -12.8,
   "avg": -7.11,
   "hit": 6,
   "stop_rate": 100,
   "win_avg": 1.65,
   "loss_avg": -7.63,
-  "bench": -19.96
+  "bench": -19.38
  },
  "ev": {
   "n": 532,
