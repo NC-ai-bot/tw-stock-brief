@@ -1,5 +1,5 @@
 {
- "date": "2026-12-10",
+ "date": "2026-12-11",
  "bull": false,
  "max_new": 0,
  "room": 9,
@@ -37,18 +37,9 @@
   "hit": 0,
   "cum": -0.78,
   "open": 1,
-  "bench": -14.78
+  "bench": -19.41
  },
- "top": [
-  {
-   "code": "2049",
-   "name": "上銀",
-   "score": 1.89,
-   "close": 319.0,
-   "adx": 17.1,
-   "ret120": -1.1
-  }
- ],
+ "top": [],
  "params": {
   "max_new": 3,
   "pool_max": 10,
