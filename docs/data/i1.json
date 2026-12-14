@@ -1,5 +1,5 @@
 {
- "date": "2026-12-11",
+ "date": "2026-12-14",
  "bull": false,
  "max_new": 0,
  "room": 9,
@@ -37,9 +37,18 @@
   "hit": 0,
   "cum": -0.78,
   "open": 1,
-  "bench": -19.41
+  "bench": -18.57
  },
- "top": [],
+ "top": [
+  {
+   "code": "1476",
+   "name": "儒鴻",
+   "score": 1.31,
+   "close": 393.5,
+   "adx": 29.9,
+   "ret120": 20.3
+  }
+ ],
  "params": {
   "max_new": 3,
   "pool_max": 10,
