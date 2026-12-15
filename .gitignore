@@ -38,3 +38,6 @@ _k/
 !docs/data/kl/
 !docs/data/kl/*
 _guide/
+
+# 晨報排程的工作目錄（程式副本、暫存 JSON、信件草稿），不進版
+report/
