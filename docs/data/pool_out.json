@@ -1,5 +1,5 @@
 {
- "date": "2026-12-15",
+ "date": "2026-12-16",
  "bull": false,
  "max_new": 1,
  "paused": false,
@@ -18,11 +18,11 @@
     null
    ],
    "stop_now": 345.13,
-   "days": 28,
-   "last": 377.0,
-   "ret": 16.9,
-   "prev_close": 377.0,
-   "stop_dist": 9.24,
+   "days": 29,
+   "last": 386.5,
+   "ret": 19.84,
+   "prev_close": 386.5,
+   "stop_dist": 11.99,
    "ref": 339.5,
    "cap": 344.59,
    "lot": 339500,
@@ -60,13 +60,13 @@
   "start": "2026-10-14",
   "closed": 18,
   "open": 1,
-  "cum": -13.07,
+  "cum": -12.85,
   "avg": -7.11,
   "hit": 6,
   "stop_rate": 100,
   "win_avg": 1.65,
   "loss_avg": -7.63,
-  "bench": -24.78
+  "bench": -23.45
  },
  "ev": {
   "n": 532,
