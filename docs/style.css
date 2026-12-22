@@ -76,6 +76,8 @@ i,em{font-style:normal}
 .dh h1 i{font-size:1rem;font-weight:900;margin:0 5px 0 2px;letter-spacing:0}
 .dh p{display:flex;flex-direction:column;line-height:1.35;font-size:.84rem;color:var(--muted)}
 .dh p b{color:var(--fg);font-weight:900}
+.warnbar{background:var(--warn-bg);color:var(--warn-fg);padding:12px var(--g);font-weight:700}
+.dstat>div{display:grid;grid-template-columns:14px 6.5em 1fr;gap:0 6px;align-items:center;padding:7px 0;border-top:1px solid var(--line)}.dstat>div:first-child{border-top:0}.dstat span{text-align:right;font-weight:600}.dstat small{grid-column:2/4;color:var(--now)}.dstat i{font-weight:900;color:var(--ink)}.dstat .bad i{color:var(--now)}.dstat+details{margin-top:8px}
 .act{background:var(--act);color:var(--acton);padding:18px var(--g)}
 .act>h2{font-size:1.6rem;line-height:1.25;text-wrap:balance}
 .act>.note{color:inherit;opacity:.82}

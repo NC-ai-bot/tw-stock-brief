@@ -1,7 +1,7 @@
 /* 市場頁：熱力圖、類股、法人、選股。資料是 data/x/（部署時由證交所／櫃買每日報表整理），盤中的權值股用即時報價蓋上去 */
 (function () {
   'use strict';
-  const A = window.APP; const { $, esc, fmt, fmtP, pct, sgn, cls, md, getJSON, marketPhase, CT } = A;
+  const A = window.APP, fetch = A.fetch; const { $, esc, fmt, fmtP, pct, sgn, cls, md, getJSON, marketPhase, CT } = A;
   const el = $('#tab-market'); const S = { seg: 'heat', span: 'chg', data: null, scr: null, busy: false, ind: null, flow: 'fb', pick: new Set(['ded20', 'liq', 'stock']), sort: 'amt', n: 40 };
   try { Object.assign(S, JSON.parse(localStorage.getItem('mk') || '{}')); S.pick = new Set(S.pick && S.pick.length ? S.pick : ['ded20', 'liq', 'stock']); } catch (e) {}
   const keep = () => { try { localStorage.setItem('mk', JSON.stringify({ seg: S.seg, span: S.span, flow: S.flow, pick: [...S.pick], sort: S.sort })); } catch (e) {} };
@@ -48,7 +48,7 @@
   // ---- 法人 ----
   function flow() {
     const T = [['fb', '外資買'], ['fs', '外資賣'], ['tb', '投信買'], ['ts', '投信賣']], five = S.flow.endsWith('5'), base = S.flow.replace('5', ''); const L = S.data.top[S.flow] || []; const mx = Math.max(...L.map(r => Math.abs(r[3])), .1), tot = L.reduce((a, r) => a + r[3], 0);
-    $('#mbody').innerHTML = `<div class="hmh"><div class="seg sm">${T.map(([k, t]) => `<button type="button" data-flow="${k + (five ? '5' : '')}" aria-selected="${k === base}">${t}</button>`).join('')}</div><div class="seg sm">${[['', '當天'], ['5', '5 日']].map(([k, t]) => `<button type="button" data-flow="${base + k}" aria-selected="${(k === '5') === five}">${t}</button>`).join('')}</div></div><section class="sec"><h2>${T.find(t => t[0] === base)[1]}超前 ${L.length} 名<span class="cnt">${esc(md(S.data.date))}</span></h2>${L.length ? L.map((r, i) => `<div class="flr" data-k="${esc(r[0])}"><span class="rk">${i + 1}</span><span class="name">${esc(r[1])}<i>${esc(r[0])}</i></span><i class="fb"><u class="${r[3] >= 0 ? 'p' : 'n'}" style="width:${(Math.abs(r[3]) / mx * 100).toFixed(1)}%"></u></i><span class="amt"><b>${fmt(Math.abs(r[3]), 1)} 億</b><small>${fmt(Math.abs(r[2]), 0)} 張</small></span><span class="pc ${cls(r[4])}">${pct(r[4])}</span></div>`).join('') : '<p class="empty">今天的法人資料還沒公布，下午 5 點左右更新。</p>'}<p class="note">依金額排序，金額是買賣超張數乘收盤價的估計值，不含 ETF。</p></section>`;
+    $('#mbody').innerHTML = `<div class="hmh"><div class="seg sm">${T.map(([k, t]) => `<button type="button" data-flow="${k + (five ? '5' : '')}" aria-selected="${k === base}">${t}</button>`).join('')}</div><div class="seg sm">${[['', '當天'], ['5', '5 日']].map(([k, t]) => `<button type="button" data-flow="${base + k}" aria-selected="${(k === '5') === five}">${t}</button>`).join('')}</div></div><section class="sec"><h2>${T.find(t => t[0] === base)[1]}超前 ${L.length} 名<span class="cnt">${esc(md(S.data.date))}</span></h2>${L.length ? L.map((r, i) => `<div class="flr" data-k="${esc(r[0])}"><span class="rk">${i + 1}</span><span class="name">${esc(r[1])}<i>${esc(r[0])}</i></span><i class="fb"><u class="${r[3] >= 0 ? 'p' : 'n'}" style="width:${(Math.abs(r[3]) / mx * 100).toFixed(1)}%"></u></i><span class="amt"><b>${fmt(Math.abs(r[3]), 1)} 億</b><small>${fmt(Math.abs(r[2]), 0)} 張</small></span><span class="pc ${cls(r[4])}">${pct(r[4])}</span></div>`).join('') : '<p class="empty">今天的法人資料還沒整理好，晚上 10 點半前會補上。</p>'}<p class="note">依金額排序，金額是買賣超張數乘收盤價的估計值，不含 ETF。</p></section>`;
   }
   // ---- 選股 ----
   const bit = (v, n) => !!(v & (1 << [5, 10, 20, 60, 120, 240].indexOf(n)));

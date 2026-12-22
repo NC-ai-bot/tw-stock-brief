@@ -2,6 +2,9 @@
 (function () {
   'use strict';
   const A = window.APP = {};
+  // 所有連線都設時限。手機從背景切回來時，舊連線常卡著不回也不報錯，沒有時限的話報價會一直停住
+  const rawFetch = window.fetch.bind(window);
+  const fetch = A.fetch = (u, o) => { if (o && o.signal) return rawFetch(u, o); const c = new AbortController(), ms = /\.pdf(\?|$)/.test(String(u)) ? 90000 : /\/q\?|charting\/history/.test(String(u)) ? 9000 : 20000; setTimeout(() => c.abort(), ms); return rawFetch(u, Object.assign({}, o, { signal: c.signal })); };
   const $ = (s, el) => (el || document).querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt = (n, d) => (n == null || isNaN(n)) ? '—' : Number(n).toLocaleString('zh-TW', { minimumFractionDigits: d == null ? 2 : d, maximumFractionDigits: d == null ? 2 : d });
@@ -25,7 +28,7 @@
         return [f, await r.json()];
       } catch (e) { return [f, null]; }
     }));
-    res.forEach(([f, v]) => { D[f] = v; });
+    res.forEach(([f, v]) => { if (f === 'quotes') D.quotes = mergeQuotes(v); else if (v != null || D[f] == null) D[f] = v; }); // 這次沒讀到就沿用手上的，不要變空白
     render(); clBadge();
   }
 
@@ -35,7 +38,7 @@
     renderLive();
     renderPool();
     renderHistory();
-    renderLab(); if (!$('#tab-more').hidden) { renderMore(); loadStatus(); }
+    renderLab(); if (!$('#tab-more').hidden) { renderMore(); loadStatus(); dataStat(); }
     if (A.marketReload) A.marketReload();
     if (A.chart) A.chart.refresh();
   }
@@ -181,7 +184,8 @@
     const exRow = (x, j) => `<div class="stock" data-k="${esc(x.code)}"><span class="name">${esc(x.name)}<i>${esc(x.code)}</i></span><span class="num ${cls(x.ret)}">${pct(x.ret)}</span><span class="sub">${j ? `進場 ${fmt(x.entry)}，昨收 ${fmt(x.last)}。${x.exit_sig && x.exit_sig.why === 'hard' ? '虧損超過 10%，強制停損' : '收盤跌破出場線'}，今天開盤賣` : `舊 W4，進場 ${fmt(x.entry)}，出場 ${fmt(x.exit)}。${esc(why(x.why))}`}</span></div>`;
     // 先回答「今天要不要動」
     const say = !jnew.length && !nEx ? `今天不用買賣${jhold.length + old.length ? `，續抱 ${jhold.length + old.length} 檔` : ''}` : [nEx ? `開盤賣 ${nEx} 檔` : '', jnew.length ? `可以買 ${jnew.length} 檔` : ''].filter(Boolean).join('，');
-    let h = dateHead() + `<section class="act ${jnew.length ? 'buy' : nEx ? 'sell' : 'calm'}"><h2>${say}</h2>`;
+    const fd = (D.meta || {}).file_date, nw = tpeNow(); const oldRep = isTradingDay(nw) && nw.getHours() * 60 + nw.getMinutes() >= 500 && nw.getHours() < 20 && fd && fd < tlKey().slice(3);
+    let h = dateHead() + (oldRep ? `<p class="warnbar">今天的晨報還沒出，下面是 ${fmtD8(fd)} 的內容，先不要照著買賣。按右上角重新整理看看。</p>` : '') + `<section class="act ${jnew.length ? 'buy' : nEx ? 'sell' : 'calm'}"><h2>${oldRep ? `${fmtD8(fd)} 的內容：` : ''}${say}</h2>`;
     if (nEx) h += `<div class="grpbox"><h3>開盤賣出</h3>${jex.map(x => exRow(x, true)).join('')}${ex.map(x => exRow(x, false)).join('')}</div>`;
     if (jnew.length) h += `<div class="grpbox"><h3>可以買</h3>${jnew.map(pick).join('')}<p class="note">開盤在上限以內就買。開盤高於上限，等盤中回到上限再買；整天都在上限之上就不追。</p></div>`;
     h += j1Mode();
@@ -252,17 +256,19 @@
   const FORCE_LIVE = new URLSearchParams(location.search).get('live') === '1';
   function marketPhase() {
     if (FORCE_LIVE) return 'open';
-    const t = tpeNow(), hm = t.getHours() * 60 + t.getMinutes(), wd = t.getDay();
-    if (wd === 0 || wd === 6) return 'closed';
+    const t = tpeNow(), hm = t.getHours() * 60 + t.getMinutes();
+    if (!isTradingDay(t)) return 'closed'; // 週末與休市日
     if (hm < 9 * 60) return 'pre';
     if (hm <= 13 * 60 + 35) return 'open';
     return 'after';
   }
   const OPEN5 = new Set(); // 展開「五檔／分時」的卡片
   // ---------- 台北時鐘與開收盤倒數 ----------
-  const HOLIDAYS = ['2026-10-26', '2026-12-25', '2027-01-01']; // 已知休市（補假／元旦）；其餘以週一到五計
+  let OFFDAY = null;
+  let HOLIDAYS = ['2026-12-25', '2027-01-01', '2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05', '2027-02-06', '2027-02-07', '2027-02-08', '2027-02-09', '2027-02-10', '2027-02-28', '2027-03-01', '2027-04-04', '2027-04-05', '2027-04-06', '2027-04-30', '2027-05-01', '2027-06-09', '2027-09-15', '2027-09-28', '2027-10-10', '2027-10-11', '2027-10-25', '2027-12-24', '2027-12-25', '2027-12-31']; // 證交所公告的休市日；data/holidays.json 每週更新，連不上時用這份
+  fetch('data/holidays.json').then(r => r.ok ? r.json() : null).then(j => { if (j && j.days && j.days.length > 5) HOLIDAYS = j.days; }).catch(() => {});
   const pad2 = n => String(n).padStart(2, '0');
-  function isTradingDay(d) { const wd = d.getDay(); if (wd === 0 || wd === 6) return false; const k = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; return !HOLIDAYS.includes(k); }
+  function isTradingDay(d) { const wd = d.getDay(); if (wd === 0 || wd === 6) return false; const k = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; return !HOLIDAYS.includes(k) && OFFDAY !== k; } // OFFDAY：颱風等臨時休市，盤中發現指數一直沒有今天的報價就記下來
   function nextOpen(t) { const d = new Date(t); d.setHours(9, 0, 0, 0); if (d <= t || !isTradingDay(d)) { do { d.setDate(d.getDate() + 1); } while (!isTradingDay(d)); } return d; }
   function dur(ms) { const s = Math.max(0, Math.floor(ms / 1000)); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60; return (d ? d + ' 天 ' : '') + `${pad2(h)}:${pad2(m)}:${pad2(ss)}`; }
   function tickClock() {
@@ -276,7 +282,7 @@
 
   // ---------- 台指期（近月；日盤 08:45–13:45、夜盤 15:00–05:00） ----------
   const FUT = { data: null, at: 0, ok: null };
-  function futSession() { const t = tpeNow(), hm = t.getHours() * 60 + t.getMinutes(), wd = t.getDay(); const wk = wd >= 1 && wd <= 5; if (wk && hm >= 8 * 60 + 45 && hm <= 13 * 60 + 45) return 'day'; if ((wk && hm >= 15 * 60) || (hm < 5 * 60 && wd >= 2 && wd <= 6)) return 'night'; return null; }
+  function futSession() { const t = tpeNow(), hm = t.getHours() * 60 + t.getMinutes(); if (hm >= 8 * 60 + 45 && hm <= 13 * 60 + 45) return isTradingDay(t) ? 'day' : null; if (hm >= 15 * 60) return isTradingDay(t) ? 'night' : null; if (hm < 5 * 60) { const y = new Date(t); y.setDate(y.getDate() - 1); return isTradingDay(y) ? 'night' : null; } return null; }
   function futShow() { const s = futSession(); if (s) return s; const hm = tpeNow().getHours() * 60 + tpeNow().getMinutes(); return hm > 13 * 60 + 45 && hm < 15 * 60 ? 'day' : 'night'; }
   // 鉅亨 台指期連續月 K 線：1 分 K 不管 from/to 都只回「目前這一節」約 640 根（已實測），所以分時只拿得到現在這一節；
   // 參考價另外用 15 分 K（可回溯約一週）取各日盤最後一根的收盤當結算價的近似值。
@@ -326,41 +332,42 @@
     for (let i = 0; i < 6; i++) { d.setUTCDate(d.getUTCDate() - 1); if (d.getUTCDay() === 0 || d.getUTCDay() === 6) continue; const f = await futDayFile(d.toISOString().slice(0, 10).replace(/-/g, '')); if (f) return f; }
     return null;
   }
+  // 台指期直接問鉅亨（瀏覽器可以直連）；鉅亨失敗才問中繼站，而且最多一分鐘一次。
+  // 以前每 3～5 秒問一次中繼站，中繼站每次都寫 Cloudflare KV，免費額度一天 1,000 次很快用完，之後推播和分時存檔都會失敗
   async function futPoll() {
-    if (document.visibilityState !== 'visible') return;
-    const s = futSession(); const every = s === 'day' ? 3000 : s === 'night' ? 10000 : 60000;
-    if (Date.now() - FUT.at < every) return; FUT.at = Date.now();
-    try { const r = await fetch(`${LIVE.url}/fut`, { cache: 'no-store' }); if (!r.ok) { let m = String(r.status); try { m += ' ' + ((await r.json()).error || ''); } catch (e2) {} throw new Error(m); } FUT.data = await r.json(); FUT.ok = true; FUT.err = '';
-      if (s) { const f = FUT.data[s] && FUT.data[s].near; if (f && f.last != null && f.time && !FUT.data[s].stale) { const k = s === 'day' ? 'FUT' : 'FUTN'; if (k === 'FUTN' && LIVE.tlNightDate !== nightWant()) { LIVE.ticks.FUTN = []; nightSet(nightWant()); } const arr = LIVE.ticks[k] = LIVE.ticks[k] || []; if (!arr.length || arr[arr.length - 1][0] !== f.time) { arr.push([f.time, f.last, f.vol]); if (arr.length > 3000) arr.shift(); saveTicks(); } } } }
-    catch (e) { FUT.ok = false; FUT.err = String(e && e.message || e).slice(0, 120); }
-    // 備援：期交所（經 Worker）拿不到現在這一節的即時報價時，瀏覽器直接抓鉅亨的台指期 1 分 K（鉅亨允許跨網域）
+    if (document.visibilityState !== 'visible' || (FUT.busy && Date.now() - FUT.busy < 15000)) return;
+    const s = futSession(); const every = s ? (s === 'day' ? 10000 : 15000) : FUT.data ? 600000 : 30000;
+    if (Date.now() - FUT.at < every) return; FUT.at = Date.now(); FUT.busy = Date.now(); let good = false; const today = tlKey().slice(3);
     try {
-      const cur = s && FUT.data && FUT.data[s];
-      const need = s && (!FUT.ok || !cur || !cur.near || cur.near.last == null || cur.stale);
-      if (need && Date.now() - (FUT.cnAt || 0) >= 15000) {
-        FUT.cnAt = Date.now(); const cn = await cnyesFut();
-        const sess = cn[s]; const today = tlKey().slice(3);
-        if (sess && sess.ticks.length && (s === 'day' ? sess.date === today : true)) {
-          const prevNear = cur && cur.near; const dayLast = cn.day.ticks.length ? cn.day.ticks[cn.day.ticks.length - 1][1] : null;
-          const fd = s === 'night' ? await futDayFile(sess.date) : await futPrevDayFile(sess.date); const fileRef = fd ? (fd.settle || fd.last) : null;
-          let ref = fileRef || (s === 'night' ? (cn.dayClose[sess.date] != null ? cn.dayClose[sess.date] : (cn.day.date === sess.date && dayLast != null ? dayLast : (prevNear && prevNear.ref) || (FUT.data && FUT.data.day && FUT.data.day.near && FUT.data.day.near.last) || null)) : ((prevNear && prevNear.ref) || cn.prevDayLast || null));
-          const last = sess.ticks[sess.ticks.length - 1][1];
-          if (ref != null && Math.abs(last / ref - 1) > 0.106) ref = null; // 台指期漲跌幅上限 10%，差更多就是參考價抓錯了，寧可不顯示
-          const near = { sym: 'TXF', name: '台指期近月', last, ref, chg: ref != null ? last - ref : null, pct: ref ? (last / ref - 1) * 100 : null, open: sess.o, high: sess.h, low: sess.l, vol: sess.ticks[sess.ticks.length - 1][2], bid: null, ask: null, date: sess.date, time: sess.ticks[sess.ticks.length - 1][0], src: 'cnyes' };
-          FUT.data = FUT.data || {}; FUT.data[s] = { spot: cur && cur.spot || null, near, src: 'cnyes' }; FUT.ok = true;
-          if (s === 'day') mergeTicks('FUT', sess.ticks); else nightPut(sess.date, sess.ticks); saveTicks();
-        }
+      const cn = await cnyesFut();
+      for (const k of s ? [s] : ['day', 'night']) {
+        const sess = cn[k]; if (!sess || !sess.ticks.length || (s === 'day' && sess.date !== today)) continue;
+        const cur = FUT.data && FUT.data[k], prevNear = cur && cur.near; const dayLast = cn.day.ticks.length ? cn.day.ticks[cn.day.ticks.length - 1][1] : null;
+        const fd = k === 'night' ? await futDayFile(sess.date) : await futPrevDayFile(sess.date); const fileRef = fd ? (fd.settle || fd.last) : null;
+        let ref = fileRef || (k === 'night' ? (cn.dayClose[sess.date] != null ? cn.dayClose[sess.date] : (cn.day.date === sess.date && dayLast != null ? dayLast : (prevNear && prevNear.ref) || null)) : ((prevNear && prevNear.ref) || cn.prevDayLast || null));
+        const L = sess.ticks[sess.ticks.length - 1], last = L[1]; if (ref != null && Math.abs(last / ref - 1) > 0.106) ref = null; // 漲跌幅上限 10%，差更多就是參考價抓錯了，寧可不顯示
+        const near = { sym: 'TXF', name: '台指期近月', last, ref, chg: ref != null ? last - ref : null, pct: ref ? (last / ref - 1) * 100 : null, open: sess.o, high: sess.h, low: sess.l, vol: L[2], bid: null, ask: null, date: sess.date, time: L[0], src: 'cnyes' };
+        FUT.data = FUT.data || {}; FUT.data[k] = { spot: null, near, src: 'cnyes' }; if (k === 'day') { if (sess.date === today || !s) mergeTicks('FUT', sess.ticks); } else nightPut(sess.date, sess.ticks); saveTicks(); good = true;
       }
-    } catch (e) { console.warn('台指期備援失敗', e); }
+      FUT.ok = good || FUT.ok; FUT.err = '';
+    } catch (e) { FUT.err = String(e && e.message || e).slice(0, 120); }
+    if (!good && Date.now() - (FUT.wkAt || 0) > (s ? 60000 : 600000)) {
+      FUT.wkAt = Date.now();
+      try { const r = await fetch(`${LIVE.url}/fut`, { cache: 'no-store' }); if (!r.ok) throw new Error(r.status); const j = await r.json(); const o = FUT.data || {}; FUT.data = { day: j.day || o.day || null, night: j.night || o.night || null }; FUT.ok = true;
+        const f = s && j[s] && !j[s].stale && j[s].near; if (f && f.last != null && f.time) { const k = s === 'day' ? 'FUT' : 'FUTN'; if (k === 'FUTN' && LIVE.tlNightDate !== nightWant()) { LIVE.ticks.FUTN = []; nightSet(nightWant()); } const arr = LIVE.ticks[k] = LIVE.ticks[k] || []; if (!arr.length || arr[arr.length - 1][0] !== f.time) { arr.push([f.time, f.last, f.vol]); saveTicks(); } } }
+      catch (e) { if (!FUT.data) FUT.ok = false; }
+    }
+    FUT.busy = 0;
     if (!$('#tab-live').hidden) { const old = document.querySelector('.qc-fut'), html = futCard(); if (old && html) { const t = document.createElement('div'); t.innerHTML = html; const nu = t.firstElementChild; if (nu.outerHTML !== old.outerHTML) { old.replaceWith(nu); drawAllTL(nu); } } }
     if (A.chart && A.chart.isOpen() && A.chart.K.code === 'FUT') A.chart.onQuote();
   }
+  function futLate(f, live) { if (!live || !f.time) return ''; const t = tpeNow(), [h, m] = f.time.split(':').map(Number); let d = t.getHours() * 60 + t.getMinutes() - h * 60 - m; if (d < -720) d += 1440; return d >= 4 ? `停在 ${h}:${pad2(m)}，會自動再試` : ''; }
   function futCard() {
     const d = FUT.data; const wrap = (c, body) => `<div class="fut qc-fut ${c}" data-s="now" data-k="FUT">${body}</div>`;
     if (!d) return FUT.ok === false ? wrap('', `<div class="qn"><b>台指期</b><span>連不到期交所與備援報價，會自動再試</span></div>`) : '';
     const which = futShow(), sess = d[which] || d.day || {}, f = sess.near; const nm = which === 'night' ? '夜盤' : '日盤'; if (!f || f.last == null) return wrap('', `<div class="qn"><b>台指期</b><span>目前沒有${nm}報價</span></div>`);
     const live = futSession() === which, spot = (d.day && d.day.spot && d.day.spot.last) || ((D.quotes && D.quotes.index || {}).t00 || {}).last || null, basis = spot != null ? f.last - spot : null; const mon = (f.sym || '').match(/^TXF([A-L])(\d)/);
-    const src = sess.stale ? `連不上，顯示 ${new Date(sess.stale + 8 * 3600000).toISOString().slice(11, 16)} 的報價` : f.src === 'yahoo' ? 'Yahoo 備援' : f.src === 'cnyes' ? '鉅亨備援，最多慢 1 分鐘' : '';
+    const src = sess.stale ? `連不上，顯示 ${new Date(sess.stale + 8 * 3600000).toISOString().slice(11, 16)} 的報價` : f.src === 'yahoo' ? 'Yahoo 備援' : futLate(f, live);
     return wrap(cls(f.chg), `<div class="qn"><b>台指期${mon ? ` ${'ABCDEFGHIJKL'.indexOf(mon[1]) + 1} 月` : ''}</b><span>${nm}${live ? '' : '收盤'} ${f.time ? esc(f.time.slice(0, 5)) : ''}</span></div><canvas class="tl sp" data-tl="${which === 'day' ? 'FUT' : 'FUTN'}"></canvas><div class="qp"><b>${fmt(f.last, 0)}</b><span>${sgn(f.chg, 0)}　${pct(f.pct)}</span></div><div class="qx"><span>${basis == null ? '' : `比加權${basis >= 0 ? '高' : '低'} ${fmt(Math.abs(basis), 0)} 點`}</span><span>高 ${fmt(f.high, 0)}　低 ${fmt(f.low, 0)}</span>${src ? `<i class="late">${src}</i>` : ''}</div>`);
   }
   setInterval(futPoll, 1000);
@@ -537,11 +544,13 @@
   }
   const LGROUPS = [['new', '今天可以買'], ['pool', '持股'], ['exit', '今天賣出'], ['i1new', '測試：I1 新增'], ['i1', '測試：I1 持股'], ['ext', '測試：趨勢延續']];
   function statLine(q, phase) {
-    const live = q.market_open && phase === 'open';
-    if (LIVE.ok === false && LIVE.bk && phase === 'open') return `<span class="dot"></span>備援報價 ${new Date(LIVE.bk + 8 * 3600000).toISOString().slice(11, 19)}<small>證交所中繼連不上，改用鉅亨，每 20 秒更新</small>`;
-    if (LIVE.ok && phase === 'open') return `<span class="dot on"></span>即時・${esc(LIVE.at || '')}<small>證交所，每 ${LIVE.every / 1000} 秒更新</small>`;
-    const note = LIVE.ok === false ? (phase === 'open' ? (LIVE.bk ? '證交所中繼連不上，改用鉅亨報價，20 秒更新' : '即時連線失敗，改用 5 分鐘一次的報價') : '即時連線失敗，開盤後改用 5 分鐘報價') : LIVE.ok ? '連線正常，開盤後每 3 秒更新' : '證交所報價，延遲約 5–10 分鐘';
-    return `<span class="dot ${live ? 'on' : ''}"></span>${live ? `盤中・${esc(q.updated.slice(11))} 更新` : q.market_open ? `${esc(fmtD8(q.data_date))} 收盤` : `最近收盤 ${esc(fmtD8(q.data_date))}`}<small>${note}</small>`;
+    const fresh = LIVE.bk && Date.now() - LIVE.bk < 60000; if (phase === 'open') {
+      if (LIVE.ok) return `<span class="dot on"></span>即時・${esc(LIVE.at || '')}<small>證交所，每 ${LIVE.every / 1000} 秒更新</small>`;
+      if (LIVE.ok === null) return '<span class="dot"></span>連線中…';
+      if (fresh) return `<span class="dot"></span>備援報價 ${new Date(LIVE.bk + 8 * 3600000).toISOString().slice(11, 19)}<small>證交所${LIVE.stuck ? '報價停住' : '連不上'}，改用鉅亨，每 20 秒更新</small>`;
+      return `<span class="dot"></span>報價中斷<small>顯示 ${esc((q.updated || '').slice(5, 16).replace('-', '/') || fmtD8(q.data_date))} 的價格，正在自動重連</small>`;
+    }
+    return `<span class="dot"></span>${esc(fmtD8(q.data_date))} 收盤<small>${OFFDAY ? '今天臨時休市' : phase === 'closed' ? '今天休市' : LIVE.ok === false ? '目前連不上證交所，會自動重連' : '連線正常，開盤後每 3 秒更新'}</small>`;
   }
   // 只換掉有變化的列（不整頁重畫，捲動位置不會跳）
   const vis = el => { const r = el.getBoundingClientRect(); return r.bottom > -200 && r.top < innerHeight + 200; };
@@ -560,7 +569,7 @@
   }, true);
 
   // ---------- 即時報價（Cloudflare Worker 中繼證交所報價，交易時段每 3 秒） ----------
-  const LIVE = { url: 'https://tw-quotes.nickchen358.workers.dev', every: 3000, ok: null, at: '', ticks: {}, busy: false, timer: null, uni: null };
+  const LIVE = { url: 'https://tw-quotes.nickchen358.workers.dev', every: 3000, ok: null, at: '', ticks: {}, busy: false, busyAt: 0, timer: null, uni: null, miss: {}, flip: new Set(), fail: 0, stuck: 0 };
   async function universe() { if (LIVE.uni) return LIVE.uni; try { LIVE.uni = await getJSON('data/universe.json'); } catch (e) { LIVE.uni = {}; } return LIVE.uni; }
   function liveCodes() {
     const q = D.quotes || {}; const set = new Set(['TSE01', 'OTC01']);
@@ -582,33 +591,36 @@
   function saveTicks() { if (LIVE.tlDay && LIVE.tlDay !== tlKey().slice(3)) return; const now = Date.now(); if (now - tlSaved < 15000) return; tlSaved = now; try { localStorage.setItem(tlKey(), JSON.stringify(LIVE.ticks)); } catch (e) {} }
   let liveLast = 0;
   async function livePoll(force) {
-    if (LIVE.busy || document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible' || (LIVE.busy && Date.now() - LIVE.busyAt < 12000)) return; // 超過 12 秒還沒回就當它斷了，重新來
     const open = marketPhase() === 'open';
-    if (!open && !force && Date.now() - liveLast < 60000) return; // 非交易時段每 60 秒確認一次（看得到收盤五檔、確認連線）
-    const q = D.quotes; if (!q) return;
-    liveLast = Date.now();
-    LIVE.busy = true;
+    if (!force && Date.now() - liveLast < (!open ? 60000 : LIVE.fail >= 5 ? 9000 : 0)) return; // 非交易時段每 60 秒確認一次；連續失敗就放慢，恢復後自動加快
+    const q = D.quotes = D.quotes || { index: {}, items: [] }; // 開盤前的報價檔讀不到也照樣抓即時
+    liveLast = Date.now(); const my = LIVE.busy = LIVE.busyAt = Date.now(); let lack = [];
     try {
-      const uni = await universe(); await uniLoad();
-      const codes = liveCodes(); const j = { items: await pull(codes, uni) };
-      q.index = q.index || {}; q.items = q.items || [];
-      j.items.forEach(it => {
-        if (!it.code) return; fixQuote(it); if (it.last == null) return;
-        const tgt = it.code === 'TSE01' ? (q.index.t00 = q.index.t00 || { code: 't00', name: '加權指數' }) : it.code === 'OTC01' ? (q.index.o00 = q.index.o00 || { code: 'o00', name: '櫃買指數' }) : (q.items.find(x => x.code === it.code) || (q.items.push({ code: it.code, name: it.name, kinds: [] }), q.items[q.items.length - 1]));
-        Object.assign(tgt, { last: it.last, est: it.est, chg: it.chg, chg_pct: it.pct, open: it.open, high: it.high, low: it.low, prev: it.prev, vol: it.vol, bid: it.bid[0] != null ? it.bid[0] : null, ask: it.ask[0] != null ? it.ask[0] : null, bid5: it.bid, ask5: it.ask, bidv5: it.bidv, askv5: it.askv, date: it.date, time: it.time, src: it.src || '' });
-        if (it.name && !tgt.name) tgt.name = it.name;
-        if (open && it.time && !it.est) { const arr = LIVE.ticks[it.code] = LIVE.ticks[it.code] || []; const lastT = arr.length ? arr[arr.length - 1] : null; if (!lastT || lastT[0] !== it.time) { arr.push([it.time, it.last, it.vol]); if (arr.length > 2000) arr.shift(); } }
-      });
-      const t = tpeNow(); LIVE.at = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}:${String(t.getSeconds()).padStart(2, '0')}`;
-      q.data_date = (j.items.find(i => i.date) || {}).date || q.data_date;
-      if (open) { q.market_open = true; q.updated = `${tpeNow().toISOString().slice(0, 10)} ${LIVE.at}`; }
-      LIVE.ok = true; noteRef(D.quotes); if (open) radarFeed(j.items, false); if (LIVE.tlDay && LIVE.tlDay !== tlWantDay()) loadServerTicks(); saveTicks();
-      patchLive(); patchPool(); renderHeader();
-      if (A.chart) A.chart.onQuote();
-    } catch (e) {
-      if (LIVE.ok !== false) { LIVE.ok = false; if (!$('#tab-live').hidden) patchLive(); }
-      if (open || force) backupQuotes();
-    } finally { LIVE.busy = false; }
+      const un = await universe(); await uniLoad();
+      const codes = liveCodes(), items = await pull(codes, un); if (my !== LIVE.busy) return;
+      const got = new Set(items.filter(x => x.last != null || x.prev != null).map(x => x.code)); if (!got.size) throw new Error('empty');
+      // 有要沒給的：先換另一個市場再問一次（上市櫃轉換），還是沒有就改問鉅亨
+      codes.forEach(c => { if (got.has(c)) { delete LIVE.miss[c]; return; } const n = LIVE.miss[c] = (LIVE.miss[c] || 0) + 1; if (n % 2) LIVE.flip.has(c) ? LIVE.flip.delete(c) : LIVE.flip.add(c); if (n >= 2) lack.push(c); });
+      items.forEach(it => applyQuote(it, open));
+      const now = tpeNow(), sec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds(), td = tlKey().slice(3), ix = items.find(x => x.code === 'TSE01'); LIVE.at = `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
+      // 證交所有回、但內容停住：加權指數每 5 秒一定會動，超過 90 秒沒動就是來源卡住
+      const its = ix && ix.time ? ix.time.split(':').reduce((a, b) => a * 60 + +b, 0) : 0; const stuck = open && sec > 32520 && sec < 48540 && (!ix || ix.date !== td || sec - its > 90);
+      LIVE.stuck = stuck ? (LIVE.stuck || 0) + 1 : 0; LIVE.fail = 0; LIVE.ok = LIVE.stuck < 3;
+      q.data_date = (items.find(i => i.date) || {}).date || q.data_date; if (open) { q.market_open = true; q.updated = `${tlKey().slice(3, 7)}-${tlKey().slice(7, 9)}-${tlKey().slice(9)} ${LIVE.at}`; }
+      noteRef(q); if (open && LIVE.ok) radarFeed(items, false); if (LIVE.tlDay && LIVE.tlDay !== tlWantDay()) loadServerTicks(); saveTicks();
+      if (LIVE.stuck >= 3) backupQuotes(); else if (lack.length && open) backupQuotes(lack);
+    } catch (e) { if (my !== LIVE.busy) return; LIVE.fail = (LIVE.fail || 0) + 1; if (LIVE.fail >= 2) LIVE.ok = false; if (LIVE.fail >= 2 || force) backupQuotes(); }
+    finally { if (my === LIVE.busy) LIVE.busy = false; }
+    patchLive(); patchPool(); renderHeader(); if (A.chart) A.chart.onQuote();
+  }
+  // 寫進報價表；比手上更舊的不蓋（兩個來源輪流時才不會倒退）
+  function applyQuote(it, open) {
+    if (!it.code) return; const q = D.quotes; fixQuote(it); if (it.last == null) return; q.index = q.index || {}; q.items = q.items || [];
+    const t = it.code === 'TSE01' ? (q.index.t00 = q.index.t00 || { code: 't00', name: '加權指數' }) : it.code === 'OTC01' ? (q.index.o00 = q.index.o00 || { code: 'o00', name: '櫃買指數' }) : (q.items.find(x => x.code === it.code) || (q.items.push({ code: it.code, name: it.name || uniName(it.code), kinds: [] }), q.items[q.items.length - 1]));
+    if (t.src === 'cnyes' && t.date && it.date && `${it.date}${it.time || ''}` < `${t.date}${t.time || ''}` && Date.now() - (LIVE.bk || 0) < 60000) return;
+    const bid = it.bid || [], ask = it.ask || []; Object.assign(t, { last: it.last, est: it.est, chg: it.chg, chg_pct: it.pct, open: it.open, high: it.high, low: it.low, prev: it.prev, vol: it.vol, bid: bid[0] != null ? bid[0] : null, ask: ask[0] != null ? ask[0] : null, bid5: bid, ask5: ask, bidv5: it.bidv, askv5: it.askv, date: it.date, time: it.time, src: it.src || '' }); if (it.name && !t.name) t.name = it.name;
+    if (open && it.time && !it.est && it.date === tlKey().slice(3)) { const arr = LIVE.ticks[it.code] = LIVE.ticks[it.code] || [], L = arr[arr.length - 1]; if (!L || L[0] < it.time) { arr.push([it.time, it.last, it.vol]); if (arr.length > 2000) arr.shift(); } }
   }
   loadTicks();
   // 伺服器端每分鐘累積的整天分時（Worker Cron → KV）：打開 app 就先載回來，之後本機 3 秒一筆接著畫
@@ -653,18 +665,10 @@
     return (LIVE.ticks.FUTN || []).length !== n0 || date !== cur;
   }
   function mergeTicks(code, rows) { const m = new Map(); (LIVE.ticks[code] || []).forEach(t => m.set(t[0], t)); (rows || []).forEach(t => { if (!m.has(t[0])) m.set(t[0], t); }); const key = t => (code === 'FUTN' && t < '12') ? '2' + t : '1' + t; LIVE.ticks[code] = [...m.values()].sort((a, b) => key(a[0]) < key(b[0]) ? -1 : 1); }
+  // 日盤分時在夜盤時段用收盤後存的檔補上（鉅亨只給目前這一節）
   async function refreshFutTicks() {
-    if (document.visibilityState !== 'visible' || !futSession()) return;
-    try {
-      const r = await fetch(`${LIVE.url}/tl?date=${tlWantDay()}&codes=FUT,FUTN`, { cache: 'no-store' }); if (!r.ok) return; const j = await r.json();
-      let changed = false; if (Array.isArray(j.FUT) && j.FUT.length) { const n0 = (LIVE.ticks.FUT || []).length; mergeTicks('FUT', j.FUT); if ((LIVE.ticks.FUT || []).length !== n0) changed = true; }
-      if (Array.isArray(j.FUTN) && nightPut(j._nightDate || null, j.FUTN)) changed = true;
-      try { const cn = await cnyesFut(); const today = tlKey().slice(3);
-        if (cn.day.date === today && cn.day.ticks.length) { const n0 = (LIVE.ticks.FUT || []).length; mergeTicks('FUT', cn.day.ticks); if ((LIVE.ticks.FUT || []).length !== n0) changed = true; }
-        else if (futSession() === 'night') { const sd = tpeNow().getHours() < 12 ? (LIVE.tlNightDate || null) : today; const fd = await futDayFile(sd); if (fd && fd.ticks && fd.ticks.length) { const n0 = (LIVE.ticks.FUT || []).length; mergeTicks('FUT', fd.ticks); if ((LIVE.ticks.FUT || []).length !== n0) changed = true; } }
-        if (cn.night.date && nightPut(cn.night.date, cn.night.ticks)) changed = true; } catch (e) {}
-      if (changed) { saveTicks(); if (!$('#tab-live').hidden) { const old = document.querySelector('.qc-fut'); if (old) drawAllTL(old); } if (A.chart) A.chart.onTicks('FUT'); }
-    } catch (e) {}
+    if (document.visibilityState !== 'visible' || futSession() !== 'night') return;
+    try { const sd = tpeNow().getHours() < 12 ? (LIVE.tlNightDate || null) : tlKey().slice(3), fd = await futDayFile(sd); if (fd && fd.ticks && fd.ticks.length) { const n0 = (LIVE.ticks.FUT || []).length; mergeTicks('FUT', fd.ticks); if ((LIVE.ticks.FUT || []).length !== n0) { saveTicks(); if (A.chart) A.chart.onTicks('FUT'); } } } catch (e) {}
   }
   setInterval(refreshFutTicks, 60000); setTimeout(refreshFutTicks, 3000);
   setInterval(() => { if (document.visibilityState === 'visible') loadServerTicks(); }, 120000); // 盤中每 2 分鐘補一次（別台裝置開著時也能同步）
@@ -758,10 +762,16 @@
       return { ctx, flag };
   }
   function fmtD8(d) { return d && d.length === 8 ? `${+d.slice(4, 6)}/${+d.slice(6)}` : (d || ''); }
-  // 自動更新：交易時段每 60 秒重抓 quotes.json
+  // 報價檔（GitHub 定時存的，可能是幾小時前）只提供名單與底稿；手上已經有更新的報價就留著，不能被它蓋回舊價
+  function mergeQuotes(file) {
+    const old = D.quotes; if (!file) return old || null; if (!old) return file; const nw = (a, b) => a && a.last != null && a.date && (!b || !b.date || `${a.date}${a.time || ''}` > `${b.date}${b.time || ''}`); const out = Object.assign({}, file, { index: Object.assign({}, file.index), items: (file.items || []).slice() });
+    ['t00', 'o00'].forEach(k => { const a = old.index && old.index[k]; if (nw(a, out.index[k])) { out.index[k] = a; out.updated = old.updated; out.data_date = old.data_date; out.market_open = old.market_open; } });
+    (old.items || []).forEach(a => { const i = out.items.findIndex(x => x.code === a.code); if (i < 0) out.items.push(Object.assign({}, a, { kinds: [] })); else if (nw(a, out.items[i])) out.items[i] = Object.assign({}, a, { kinds: out.items[i].kinds, name: out.items[i].name || a.name }); }); return out;
+  }
+  // 自動更新：連不上即時報價時每 60 秒看一次 quotes.json
   setInterval(() => {
     if (document.visibilityState !== 'visible' || marketPhase() !== 'open' || LIVE.ok) return;
-    fetch(`data/quotes.json?t=${Date.now()}`, { cache: 'reload' }).then(r => r.ok ? r.json() : null).then(j => { if (j && JSON.stringify(j) !== JSON.stringify(D.quotes)) { D.quotes = j; noteRef(j); renderLive(); if (A.chart) A.chart.onQuote(); } }).catch(() => {});
+    fetch(`data/quotes.json?t=${Date.now()}`, { cache: 'reload' }).then(r => r.ok ? r.json() : null).then(j => { if (j) { D.quotes = mergeQuotes(j); noteRef(D.quotes); patchLive(); if (A.chart) A.chart.onQuote(); } }).catch(() => {});
   }, 60000);
 
   // 搜尋（股票池清單從 kl/index.json 取）
@@ -944,13 +954,15 @@
     if (v == null) { if (!it.vol) { it.last = b || a ? toTick(b && a ? (a + b) / 2 : b || a, it.code) : null; } else { it.last = b && a ? (Math.abs(b - it.prev) < Math.abs(a - it.prev) ? b : a) : b || a || it.last; cnFill(it.code, true); } } else { it.last = v; it.est = false; if (a && v > a) { it.last = a; it.est = true; } if (b && v < b) { it.last = b; it.est = true; } }
     if (it.last != null && it.prev) { it.chg = +(it.last - it.prev).toFixed(2); it.pct = +((it.last / it.prev - 1) * 100).toFixed(2); } return it;
   }
-  async function pull(codes, un) { const o = c => (un[c] && un[c].ex === 'otc') || (uni(c) && uni(c).ex === 'otc'); const parts = []; for (let i = 0; i < codes.length; i += 120) parts.push(codes.slice(i, i + 120)); const R = await Promise.all(parts.map(async p => { const otc = p.filter(o); const r = await fetch(`${LIVE.url}/q?codes=${p.join(',')}${otc.length ? '&otc=' + otc.join(',') : ''}`, { cache: 'no-store' }); if (!r.ok) throw new Error(r.status); const j = await r.json(); if (!j.items) throw new Error('bad'); return j.items; })); return R.flat(); }
+  async function pull(codes, un) { const o = c => { const x = uni(c) && uni(c).ex || (un[c] || {}).ex; return (x === 'otc') !== LIVE.flip.has(c); }; const parts = []; for (let i = 0; i < codes.length; i += 120) parts.push(codes.slice(i, i + 120)); const R = await Promise.all(parts.map(async p => { const otc = p.filter(o); const r = await fetch(`${LIVE.url}/q?codes=${p.join(',')}${otc.length ? '&otc=' + otc.join(',') : ''}`, { cache: 'no-store' }); if (!r.ok) throw new Error(r.status); const j = await r.json(); if (!j.items) throw new Error('bad'); return j.items; })); return R.flat(); }
   // 中繼站連不上時：重要的幾檔直接問鉅亨（一檔一次，所以只問畫面上最重要的 24 檔，20 秒一輪）
   let bkAt = 0;
-  async function backupQuotes() {
-    if (Date.now() - bkAt < 20000) return; bkAt = Date.now(); const q = D.quotes; if (!q) return; const L = [...new Set([].concat(A.chart && A.chart.isOpen() && A.chart.K.code !== 'FUT' ? A.chart.K.code : [], ['TSE01', 'OTC01'], j1Rows().map(x => x.code), MY.codes))].slice(0, 24); let ok = 0;
+  async function backupQuotes(only) {
+    if (Date.now() - bkAt < (only ? 30000 : 20000)) return; bkAt = Date.now(); const q = D.quotes; if (!q) return; const L = only ? only.slice(0, 12) : [...new Set([].concat(A.chart && A.chart.isOpen() && A.chart.K.code !== 'FUT' ? A.chart.K.code : [], ['TSE01', 'OTC01'], j1Rows().map(x => x.code), MY.codes))].slice(0, 24); let ok = 0;
     for (let i = 0; i < L.length; i += 6) await Promise.all(L.slice(i, i + 6).map(async c => { try { const ix = c === 'TSE01' || c === 'OTC01', now = Math.floor(Date.now() / 1000); const r = await fetch(`https://ws.api.cnyes.com/ws/api/v1/charting/history?symbol=TWS:${c}:${ix ? 'INDEX' : 'STOCK'}&resolution=1&quote=1&from=${now}&to=${now - 3 * 86400}`, { cache: 'no-store' }); if (!r.ok) return; const z = (((await r.json()) || {}).data || {}).quote || {}; if (z['6'] == null || !z['200007']) return; const iso = new Date(z['200007'] * 1000 + 8 * 3600000).toISOString(); q.index = q.index || {}; q.items = q.items || []; const t = c === 'TSE01' ? (q.index.t00 = q.index.t00 || { name: '加權指數' }) : c === 'OTC01' ? (q.index.o00 = q.index.o00 || { name: '櫃買指數' }) : (q.items.find(x => x.code === c) || (q.items.push({ code: c, name: uniName(c), kinds: [] }), q.items[q.items.length - 1])); const d = iso.slice(0, 10).replace(/-/g, ''); if (t.date > d) return; Object.assign(t, { last: z['6'], chg: z['11'], chg_pct: z['56'], prev: z['21'], open: z['19'], high: z['12'], low: z['13'], est: false, date: d, time: iso.slice(11, 19), src: 'cnyes' }); ok++; } catch (e) {} }));
-    if (ok) { LIVE.bk = Date.now(); if (!$('#tab-live').hidden || !$('#tab-today').hidden) patchLive(); patchPool(); renderHeader(); if (A.chart) A.chart.onQuote(); }
+    // 開盤 20 分鐘後，兩個來源的加權指數都還停在前一天＝臨時休市（颱風假），今天就不再當開盤日
+    const tn = tpeNow(), hm = tn.getHours() * 60 + tn.getMinutes(), t0 = q.index && q.index.t00; if (!only && ok && t0 && t0.src === 'cnyes' && t0.date && t0.date < tlKey().slice(3) && LIVE.stuck >= 3 && hm > 560 && hm < 810) { OFFDAY = `${tlKey().slice(3, 7)}-${tlKey().slice(7, 9)}-${tlKey().slice(9)}`; renderLive(); }
+    if (ok) { if (!only) LIVE.bk = Date.now(); if (!$('#tab-live').hidden || !$('#tab-today').hidden) patchLive(); patchPool(); renderHeader(); if (A.chart) A.chart.onQuote(); }
   }
   // 開盤中，報價超過 60 秒沒動就講出來（冷門股沒成交時很正常，但要看得出來是舊的）
   function ageText(x, code) { if (!x || !x.time || !x.date || marketPhase() !== 'open' || code === 'FUT') return ''; const t = tpeNow(); if (x.date !== tlKey().slice(3)) return '還沒有今天的報價'; const [h, m, s] = x.time.split(':').map(Number); const d = t.getHours() * 3600 + t.getMinutes() * 60 + t.getSeconds() - (h * 3600 + m * 60 + (s || 0)); if (h * 60 + m >= 810 || d < 60) return ''; return d < 3600 ? `${Math.floor(d / 60)} 分鐘前的報價` : `${h}:${pad2(m)} 之後沒成交`; }
@@ -965,16 +977,25 @@
     document.querySelectorAll('.tab').forEach(t => { t.hidden = t.dataset.tab !== name; }); const nav = name === 'history' || name === 'lab' ? 'more' : name;
     document.querySelectorAll('.tabbtn').forEach(b => { const on = b.dataset.go === nav; b.classList.toggle('active', on); b.setAttribute('aria-current', on ? 'page' : 'false'); });
     if (push !== false) history.replaceState(null, '', '#' + name); window.scrollTo({ top: 0 });
-    if (name === 'live' && D.quotes) { drawAllTL($('#tab-live')); patchLive(); livePoll(true); } if (name === 'today') heroDraw(); if (name === 'pool') patchPool(); if (name === 'market' && A.marketShow) A.marketShow(); if (name === 'more') { renderMore(); loadStatus(); try { localStorage.setItem('cl-seen', clLatest()); } catch (e) {} clBadge(); } setTimeout(() => { contribLoad(false); usLoad(false); }, 50);
+    if (name === 'live' && D.quotes) { drawAllTL($('#tab-live')); patchLive(); livePoll(true); } if (name === 'today') heroDraw(); if (name === 'pool') patchPool(); if (name === 'market' && A.marketShow) A.marketShow(); if (name === 'more') { renderMore(); loadStatus(); dataStat(); try { localStorage.setItem('cl-seen', clLatest()); } catch (e) {} clBadge(); } setTimeout(() => { contribLoad(false); usLoad(false); }, 50);
   }
   document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
   function renderMore() {
     const el = $('#tab-more'); let th = 'auto'; try { th = localStorage.getItem('theme') || 'auto'; } catch (e) {}
     el.innerHTML = `<section class="sec links"><h2>更多</h2><button type="button" data-go="history"><b>過去的晨報</b><span>最近 60 份 PDF 與入選紀錄</span></button><button type="button" data-go="lab"><b>測試名單</b><span>只記錄、不建議買的模型</span></button><a href="guide.pdf" data-pdf="晨報 App 使用說明"><b>使用說明</b><span>PDF</span></a><a href="${WEB}" target="_blank" rel="noopener"><b>晨報網頁版</b><span>用電腦看比較方便</span></a></section>
       <section class="sec"><h2>外觀</h2><div class="seg" role="group">${[['auto', '跟手機'], ['light', '淺色'], ['dark', '深色']].map(([k, t]) => `<button type="button" data-theme-set="${k}" aria-selected="${th === k}">${t}</button>`).join('')}</div></section>
-      ${notifyCard()}${changelogSection()}<section class="sec"><details><summary>伺服器狀態</summary><pre id="svstat" class="svstat">讀取中…</pre><p class="note">即時報價中繼的版本與排程狀態。last_cron 是盤中每分鐘分時，last_morning 是晨報出刊推播，last_night 是台指期夜盤分時。</p></details></section>`;
+      <section class="sec"><h2>資料狀態</h2><div id="dstat" class="dstat"><p class="empty">檢查中…</p></div></section>${notifyCard()}${changelogSection()}<section class="sec"><details><summary>伺服器狀態</summary><pre id="svstat" class="svstat">讀取中…</pre><p class="note">即時報價中繼的版本與排程狀態。last_cron 是盤中每分鐘分時，last_morning 是晨報出刊推播，last_night 是台指期夜盤分時。</p></details></section>`;
   }
-  document.addEventListener('click', e => { const b = e.target.closest('[data-theme-set]'); if (!b) return; const t = b.dataset.themeSet; try { localStorage.setItem('theme', t); } catch (e2) {} if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t; renderMore(); loadStatus(); });
+  // 每一種資料現在到哪一天、該不該更新了
+  async function dataStat() {
+    const el = $('#dstat'); if (!el) return; const t = tpeNow(), hm = t.getHours() * 60 + t.getMinutes(); const key = d => `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`; const back = d => { const x = new Date(d); do { x.setDate(x.getDate() - 1); } while (!isTradingDay(x)); return x; };
+    const want = m => key(isTradingDay(t) && hm >= m ? t : back(t)); let mk = null; try { mk = await getJSON('data/x/market.json'); } catch (e) {} const q = D.quotes || {}, f = futNear(), open = marketPhase() === 'open', d8 = v => String(v || '').replace(/\D/g, '').slice(0, 8);
+    const row = (n, v, ok, w) => `<div class="${ok ? '' : 'bad'}"><i>${ok ? '✓' : '!'}</i><b>${n}</b><span>${v}</span>${ok ? '' : `<small>${w}</small>`}</div>`; const rep = isTradingDay(t) && hm >= 475 ? key(t) : null, fd = (D.meta || {}).file_date;
+    el.innerHTML = row('即時報價', open ? (LIVE.ok ? `證交所 ${LIVE.at}` : LIVE.bk && Date.now() - LIVE.bk < 60000 ? '鉅亨備援' : '中斷') : `${fmtD8(q.data_date)} 收盤`, open ? LIVE.ok || (LIVE.bk && Date.now() - LIVE.bk < 60000) : d8(q.data_date) >= want(815), '正在自動重連')
+      + row('台指期', f ? `${f.date ? fmtD8(f.date) : ''} ${(f.time || '').slice(0, 5)}` : '沒有資料', !!f && !futLate(f, !!futSession()), '鉅亨這一節停住了，會自動再試') + row('晨報', fmtD8(fd), !rep || fd >= rep, '今天的還沒出，通常早上 7:55 前')
+      + (mk ? row('全市場收盤', fmtD8(d8(mk.date)), d8(mk.date) >= want(1350), '晚上 10 點半前會補上') + row('三大法人', fmtD8(d8(mk.inst)), d8(mk.inst) >= want(1350), '晚上 10 點半前會補上') + row('融資融券', fmtD8(d8(mk.margin)), d8(mk.margin) >= want(1350), '晚上 10 點半前會補上') : row('全市場資料', '讀不到', false, '按右上角重新整理'));
+  }
+  document.addEventListener('click', e => { const b = e.target.closest('[data-theme-set]'); if (!b) return; const t = b.dataset.themeSet; try { localStorage.setItem('theme', t); } catch (e2) {} if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t; renderMore(); loadStatus(); dataStat(); });
 
   { const f = (location.hash || '#today').slice(1); go(TABS.includes(f) ? f : 'today', false); }
 

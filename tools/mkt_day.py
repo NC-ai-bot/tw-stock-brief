@@ -214,9 +214,33 @@ def fix(n=3):
         if read(s): k += 1
     return touched
 
+DOCS = os.path.join(ROOT, '..', 'docs', 'data')
+def holidays():
+    """證交所公告的休市日（今年＋明年）→ docs/data/holidays.json，app 判斷開盤與否用"""
+    y = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=8)).year; out = []
+    for k in (y, y + 1):
+        j = get(f'https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule?date={k}0101&response=json', 2.6)
+        out += [r[0] for r in (j or {}).get('data', []) or [] if not re.search('開始交易日|最後交易日', r[1]) and re.match(r'^\d{4}-\d\d-\d\d$', r[0])]
+    p = os.path.join(DOCS, 'holidays.json')
+    try: old = json.load(open(p))['days']
+    except Exception: old = []
+    keep = [d for d in old if d[:4] not in {x[:4] for x in out}]   # 某一年沒抓到就保留舊的
+    if out: json.dump({'days': sorted(set(keep + out))}, open(p, 'w'), separators=(',', ':'))
+
+def done():
+    """今天的資料齊了沒：0＝齊了或今天休市，1＝還缺"""
+    n = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(hours=8); d = n.strftime('%Y%m%d')
+    try: hol = json.load(open(os.path.join(DOCS, 'holidays.json')))['days']
+    except Exception: hol = []
+    if n.weekday() >= 5 or n.strftime('%Y-%m-%d') in hol: print('今天休市'); return 0
+    R = read(d); need = ['c', 'f'] + (['mb'] if n.hour >= 21 else [])
+    lack = [f'{ex}:{c}' for ex in ('tse', 'otc') for c in need if sum(1 for r in R.values() if r.get('ex') == ex and r.get(c) not in ('', None)) <= 100]
+    print('缺', lack) if lack else print('今天的資料齊了'); return 1 if lack else 0
+
 if __name__ == '__main__':
     a = sys.argv[1:]
-    if a and a[0] == '--fix': fix(int(a[1]) if len(a) > 1 else 3); per(); events(); industry(); sys.exit()
+    if a and a[0] == '--fix': ch = fix(int(a[1]) if len(a) > 1 else 3); (per(), events(), industry(), holidays()) if ch or '--all' in a else None; sys.exit()
+    if a and a[0] == '--done': sys.exit(done())
     if a and a[0] == '--meta': per(); events(); industry('force' in a); sys.exit()
     if a and a[0] == '--back': back(int(a[1]), int(a[3]) if len(a) > 3 else 60)
     else:

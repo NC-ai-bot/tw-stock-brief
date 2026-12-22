@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: https://nc-ai-bot.github.io/tw-stock-brief/
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
@@ -24,8 +24,17 @@ jobs:
           enablement: true
       - name: 整理全市場資料（失敗不擋部署，app 會退回只有股票池的版本）
         run: python3 tools/mkt_build.py docs || true
+      - name: 檢查要上線的檔案（壞掉就不部署，線上維持上一版）
+        run: python3 tools/precheck.py docs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      # GitHub 剛收到檔案時常回「找不到 artifact」，十次會有一次；以前那一次就等於沒更新，現在隔一段時間再試，最多四次
+      - run: sleep 8
+      - { id: d1, uses: actions/deploy-pages@v4, continue-on-error: true }
+      - { if: steps.d1.outcome == 'failure', run: sleep 25 }
+      - { id: d2, if: steps.d1.outcome == 'failure', uses: actions/deploy-pages@v4, continue-on-error: true }
+      - { if: steps.d2.outcome == 'failure', run: sleep 60 }
+      - { id: d3, if: steps.d2.outcome == 'failure', uses: actions/deploy-pages@v4, continue-on-error: true }
+      - { if: steps.d3.outcome == 'failure', run: sleep 150 }
+      - { id: d4, if: steps.d3.outcome == 'failure', uses: actions/deploy-pages@v4 }

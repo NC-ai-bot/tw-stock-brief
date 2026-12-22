@@ -1,7 +1,7 @@
 /* K 線頁：日／還原日／週／月／季／年 K、分 K、分時，均線扣抵、分價量、副圖、籌碼、基本面 */
 (function () {
   'use strict';
-  const A = window.APP; const { $, esc, fmt, fmtP, pct, sgn, cls, md, ymd8, fmtD8, D, LIVE, tpeNow, marketPhase, j1Rows, getJSON, tick, limits } = A;
+  const A = window.APP, fetch = A.fetch; const { $, esc, fmt, fmtP, pct, sgn, cls, md, ymd8, fmtD8, D, LIVE, tpeNow, marketPhase, j1Rows, getJSON, tick, limits } = A;
   const isIdx = c => c === 'TSE01' || c === 'OTC01', isFut = c => c === 'FUT', isETF = c => /^00/.test(c || '');
   const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
   const MINS = ['1', '5', '15', '30', '60'];
@@ -480,7 +480,7 @@
   }
   const lots = v => v == null ? '—' : Math.abs(v) >= 1e5 ? (v / 1e4).toFixed(1) + ' 萬' : fmt(v, 0);
   async function chipPanel(el) {
-    const code = K.code; el.innerHTML = '<p class="empty">讀取中…</p>'; const x = await xinfo(code); if (K.code !== code || K.tab !== 'chip') return; const R = x && x.chips || []; if (!R.length) { el.innerHTML = '<p class="empty">還沒有這檔的籌碼資料。法人買賣超每天下午 5 點左右、融資融券晚上 9 點半後更新。</p>'; return; }
+    const code = K.code; el.innerHTML = '<p class="empty">讀取中…</p>'; const x = await xinfo(code); if (K.code !== code || K.tab !== 'chip') return; const R = x && x.chips || []; if (!R.length) { el.innerHTML = '<p class="empty">還沒有這檔的籌碼資料。每天晚上 10 點半前更新。</p>'; return; }
     const who = store.get('k-who', 'f'), I = { f: 1, t: 2, d: 3 }, sum = (i, n) => R.slice(-n).reduce((a, r) => a + (r[i] || 0), 0); const streak = i => { let n = 0; for (let k = R.length - 1; k >= 0; k--) { const v = R[k][i]; if (!v || (n && (n > 0) !== (v > 0))) break; n += v > 0 ? 1 : -1; } return n; };
     const px = new Map(x.bars.map(b => [b[0], b[4]])); const L = R[R.length - 1], N = Math.min(60, R.length), V = R.slice(-N); const mx = Math.max(1, ...V.map(r => Math.abs(r[I[who]] || 0))), ps = V.map(r => px.get(r[0])).filter(Boolean), plo = Math.min(...ps), phi = Math.max(...ps); const W = 340, H = 150, bw = W / N;
     const card = (k, t) => { const i = I[k], n = streak(i); return `<button type="button" class="who" data-who="${k}" aria-pressed="${k === who}"><small>${t}</small><b class="${cls(L[i])}">${sgn(L[i], 0)}</b><span>5 日 <i class="${cls(sum(i, 5))}">${sgn(sum(i, 5), 0)}</i></span><span>20 日 <i class="${cls(sum(i, 20))}">${sgn(sum(i, 20), 0)}</i></span><span>${Math.abs(n) >= 2 ? `連${n > 0 ? '買' : '賣'} ${Math.abs(n)} 天` : '沒有連續'}</span></button>`; };

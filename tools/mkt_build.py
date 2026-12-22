@@ -108,7 +108,11 @@ px = {r[0]: r[1] for r in screen}; nm = {u[0]: u[1] for u in uni}
 flow = lambda col, sgn, etf=False: [[r[0], nm[r[0]], r[1 + COL.index(col)], r2(r[1 + COL.index(col)] * r[1] / 1e5, 1), r[1 + COL.index('chg')]] for r in sorted((r for r in screen if r[1 + COL.index(col)] and isetf(r[0]) == etf), key=lambda r: -sgn * r[1 + COL.index(col)] * r[1])[:30] if sgn * r[1 + COL.index(col)] > 0]
 dump('uni.json', dict(date=iso[-1], items=uni))
 dump('screen.json', dict(date=iso[-1], cols=['code'] + COL, rows=screen))
-dump('market.json', dict(date=iso[-1], breadth=[[iso[k]] + [q[x] for x in 'u d f lu ld a20 n20 a60 n60 nh nl'.split()] for k, q in enumerate(brd) if q['u'] + q['d'] > 500][-80:],
+def lastday(col, n=800):
+    for k in range(LAST, -1, -1):
+        if sum(1 for v in S.values() for i, r in v[-(LAST - k + 1):] if i == k and r.get(col) not in ('', None)) >= n: return iso[k]
+    return None
+dump('market.json', dict(date=iso[-1], inst=lastday('f'), margin=lastday('mb'), breadth=[[iso[k]] + [q[x] for x in 'u d f lu ld a20 n20 a60 n60 nh nl'.split()] for k, q in enumerate(brd) if q['u'] + q['d'] > 500][-80:],
     inds=sorted([[g, q['n'], q['up'], r2(q['cap'], 0), r2(q['w1'] / q['cap']), r2(q['w5'] / q['cap']), r2(q['w20'] / q['cap']), r2(q['amt'], 1), r2(q['fl'], 1)] for g, q in IN.items()], key=lambda x: -x[3]),
     top={k: flow(c, s) for k, c, s in (('fb', 'f1', 1), ('fs', 'f1', -1), ('tb', 't1', 1), ('ts', 't1', -1), ('fb5', 'f5', 1), ('fs5', 'f5', -1), ('tb5', 't5', 1), ('ts5', 't5', -1))}))
 print('x:', iso[-1], len(uni), 'stocks', len(screen), 'screened', len(files), 'days')

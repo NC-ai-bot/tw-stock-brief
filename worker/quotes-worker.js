@@ -25,6 +25,11 @@ const CORS = { 'access-control-allow-origin': APP_ORIGIN, 'access-control-allow-
 const JSONH = { 'content-type': 'application/json; charset=utf-8', ...CORS };
 const json = (o, status, extra) => new Response(JSON.stringify(o), { status: status || 200, headers: { ...JSONH, ...(extra || {}) } });
 
+// ---------- KV 寫入 ----------
+// 免費方案一天只能寫 1,000 次（台北早上 8 點歸零），超過後每次寫入都會丟錯。v14 以前 /fut 每次更新都寫、夜盤每 2 分鐘寫 2 次，
+// 額度用完後整段程式中斷，推播和分時都跟著停。v15：寫入失敗不影響後面的程式，並把不重要的寫入次數降下來（全天約 350 次）。
+const put = async (kv, k, v, ttl) => { try { await kv.put(k, v, ttl ? { expirationTtl: ttl } : undefined); return true; } catch (e) { return false; } };
+
 // ---------- 工具 ----------
 const te = new TextEncoder();
 const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -292,7 +297,7 @@ async function isHoliday(env, d) {
   if (!list) {
     try {
       const r = await fetch(`https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule?date=${d.slice(0, 4)}&response=json`, { headers: { 'user-agent': 'Mozilla/5.0' } });
-      const j = await r.json(); if (j && j.stat === 'ok') { list = (j.data || []).map(x => String(x[0]).replace(/-/g, '')); await env.TL.put(k, JSON.stringify(list), { expirationTtl: 86400 }); }
+      const j = await r.json(); if (j && j.stat === 'ok') { list = (j.data || []).map(x => String(x[0]).replace(/-/g, '')); await put(env.TL, k, JSON.stringify(list), 86400); }
     } catch (e) {}
   }
   return !!(list && list.includes(d));
@@ -303,7 +308,7 @@ export default {
     const u = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
     if (u.pathname === '/') {
-      const st = { ok: true, ver: 14, kv: !!env.TL, time: tpe().toISOString().replace('Z', '+08:00') };
+      const st = { ok: true, ver: 15, kv: !!env.TL, time: tpe().toISOString().replace('Z', '+08:00') };
       if (env.TL) { const m = await env.TL.get('tl-meta'); if (m) st.last_cron = JSON.parse(m); const mm = await env.TL.get('morn-meta'); if (mm) st.last_morning = JSON.parse(mm); const nm = await env.TL.get('night-meta'); if (nm) st.last_night = JSON.parse(nm); st.subs = (await env.TL.list({ prefix: 'sub:' })).keys.length; }
       return json(st);
     }
@@ -363,8 +368,7 @@ export default {
       // 成功的存成最後一筆（KV，保留 2 天）；失敗的拿最後一筆頂著並標 stale，讓 app 的卡片還在、並註明是幾點的資料
       if (env.TL) {
         const now = Date.now();
-        if (day && day.near) await env.TL.put('fut-last-day', JSON.stringify({ ts: now, v: day }), { expirationTtl: 86400 * 2 });
-        if (night && night.near) await env.TL.put('fut-last-night', JSON.stringify({ ts: now, v: night }), { expirationTtl: 86400 * 2 });
+        const mark = new Request('https://cache.local/fut-saved'); if (!(await cache.match(mark))) { await cache.put(mark, new Response('1', { headers: { 'cache-control': 'public, max-age=1200' } })); if (day && day.near) await put(env.TL, 'fut-last-day', JSON.stringify({ ts: now, v: day }), 86400 * 2); if (night && night.near) await put(env.TL, 'fut-last-night', JSON.stringify({ ts: now, v: night }), 86400 * 2); }
         if (!day) { const o = JSON.parse((await env.TL.get('fut-last-day')) || 'null'); if (o) { day = o.v; day.stale = o.ts; } }
         if (!night) { const o = JSON.parse((await env.TL.get('fut-last-night')) || 'null'); if (o) { night = o.v; night.stale = o.ts; } }
       }
@@ -395,7 +399,7 @@ export default {
     if (!env.TL) return;
     const cron = event.cron || '';
     const d = tpeDate();
-    if (!cron.startsWith('*/2 7-21') && await isHoliday(env, d)) { await env.TL.put('tl-meta', JSON.stringify({ at: new Date().toISOString(), date: d, holiday: true }), { expirationTtl: 86400 * 10 }); return; } // 休市日：不推晨報出刊、不判斷提醒（10/26 補假曾誤發「可買」）
+    if (!cron.startsWith('*/2 7-21') && await isHoliday(env, d)) { await put(env.TL, 'tl-meta', JSON.stringify({ at: new Date().toISOString(), date: d, holiday: true }), 86400 * 10); return; } // 休市日：不推晨報出刊、不判斷提醒（10/26 補假曾誤發「可買」）
     // ---- 早上：晨報出刊通知（三個時間點都會檢查，送過一次就不再送） ----
     if (cron.startsWith('35 23') || cron.startsWith('50 23') || cron.startsWith('15 0')) {
       if (await env.TL.get('morn-' + d)) return;
@@ -403,21 +407,22 @@ export default {
       const po = await appJSON('pool_out.json', 0, {}) || {};
       const nw = po.new || [], ex = po.exits || [], hold = po.holding || [];
       const bodyTxt = `新增 ${nw.length} 檔${nw.length ? '：' + nw.map(x => `${x.name}（上限 ${fmt(x.cap)}）`).join('、') : ''}；出場 ${ex.length} 檔；續抱 ${hold.length} 檔。`;
+      if (!(await put(env.TL, 'morn-' + d, '1', 86400 * 3)) && !cron.startsWith('15 0')) return; // 記不進去（額度用完）就留給 08:15 那次送，避免連推三次
       const sent = await broadcast(env.TL, 'morning', { title: `${+d.slice(4, 6)}/${+d.slice(6)} 晨報已出`, body: bodyTxt, tag: 'morning', url: APP_URL + '#today' }, { ttl: 3600, urgency: 'normal' });
-      await env.TL.put('morn-' + d, '1', { expirationTtl: 86400 * 3 });
-      await env.TL.put('morn-meta', JSON.stringify({ at: new Date().toISOString(), date: d, sent }), { expirationTtl: 86400 * 10 });
+      await put(env.TL, 'morn-meta', JSON.stringify({ at: new Date().toISOString(), date: d, sent }), 86400 * 10);
       return;
     }
     // ---- 夜盤：每 2 分鐘存台指期夜盤分時 ----
     if (cron.startsWith('*/2 7-21')) {
+      if (new Date().getUTCMinutes() % 20 > 1) return; // app 的夜盤分時直接問鉅亨，這裡只留備份
       let n = null, src = 'taifex'; try { n = (await taifex('1')).near; } catch (e) { try { n = await yahooFut(); src = 'yahoo'; } catch (e2) { n = null; } }
       const key = 'tl-' + nightKeyDate();
       const cur = JSON.parse((await env.TL.get(key)) || '{}');
       let arr = cur.FUTN = cur.FUTN || [];
       if (n && n.last != null && n.time) { const stamp = n.time.slice(0, 5) + ':00'; const L = arr[arr.length - 1]; if (!L || nightSortKey(L[0]) < nightSortKey(stamp)) arr.push([stamp, n.last, n.vol]); }
       try { const cn = await cnyesFutTicks(); if (cn.night.date === nightKeyDate() && cn.night.ticks.length) { arr = cur.FUTN = mergeTicks(arr, cn.night.ticks, true); src += '+cnyes'; } } catch (e) {}
-      await env.TL.put(key, JSON.stringify(cur), { expirationTtl: 86400 * 10 });
-      await env.TL.put('night-meta', JSON.stringify({ at: new Date().toISOString(), key, n: arr.length, src }), { expirationTtl: 86400 * 10 });
+      await put(env.TL, key, JSON.stringify(cur), 86400 * 10);
+      await put(env.TL, 'night-meta', JSON.stringify({ at: new Date().toISOString(), key, n: arr.length, src }), 86400 * 10);
       return;
     }
     // ---- 盤中：每分鐘 ----
@@ -438,14 +443,15 @@ export default {
       else if (!it.est && L[0] === t && L[3] === 1) { arr[arr.length - 1] = [t, it.last, it.vol]; changed++; } // 同一分鐘先有估價、後來才有真成交（例如 13:30 收盤）→ 用真成交取代
     });
     try { const fd = (await taifex('0')).near; if (fd && fd.last != null && fd.time && fd.date === d) { const arr = cur.FUT = cur.FUT || []; if (!arr.length || arr[arr.length - 1][0] !== fd.time) { arr.push([fd.time, fd.last, fd.vol]); changed++; } } } catch (e) {} // 台指期日盤分時
-    if (changed) await env.TL.put(key, JSON.stringify(cur), { expirationTtl: 86400 * 10 });
+    if (changed && (new Date().getUTCMinutes() % 3 === 0 || stamp >= '13:30:00')) await put(env.TL, key, JSON.stringify(cur), 86400 * 10);
     if (!items.some(it => it.date === d)) return; // 證交所回的還是前一個交易日的報價（臨時休市）：不判斷提醒
     // 2) 警示推播（名單直接從 app 的 pool_out／pool／i1／ext 組出；app 資料不是今天這一期就不推）
     const watch = await buildWatch(d);
-    if (!watch) { if (new Date().getUTCMinutes() % 5 === 0) await env.TL.put('tl-meta', JSON.stringify({ at: new Date().toISOString(), date: d, codes: codes.length, changed, stale_app: true }), { expirationTtl: 86400 * 10 }); return; }
+    if (!watch) { if (new Date().getUTCMinutes() % 5 === 0) await put(env.TL, 'tl-meta', JSON.stringify({ at: new Date().toISOString(), date: d, codes: codes.length, changed, stale_app: true }), 86400 * 10); return; }
     const akey = 'al-' + d;
     const state = JSON.parse((await env.TL.get(akey)) || '{}');
     const alerts = alertsFor(items, watch, state);
+    if (alerts.length && !(await put(env.TL, akey, JSON.stringify(state), 86400 * 3))) return; // 記不住已經推過哪些，就先不推，免得每分鐘重複
     let sent = 0;
     for (const a of alerts) {
       const pref = a.id.startsWith('buy:') || a.id.startsWith('over:') ? 'buy' : 'stop';
@@ -456,7 +462,7 @@ export default {
       state.close = 1; dirty = true;
       sent += await broadcast(env.TL, 'close', { title: '收盤摘要', body: closeSummary(items, watch), tag: 'close', url: APP_URL + '#live' }, { ttl: 3600, urgency: 'normal' });
     }
-    if (dirty) await env.TL.put(akey, JSON.stringify(state), { expirationTtl: 86400 * 3 });
-    if (alerts.length || new Date().getUTCMinutes() % 5 === 0) await env.TL.put('tl-meta', JSON.stringify({ at: new Date().toISOString(), date: d, codes: codes.length, changed, alerts: alerts.length, sent }), { expirationTtl: 86400 * 10 });
+    if (dirty) await put(env.TL, akey, JSON.stringify(state), 86400 * 3);
+    if (alerts.length || new Date().getUTCMinutes() % 5 === 0) await put(env.TL, 'tl-meta', JSON.stringify({ at: new Date().toISOString(), date: d, codes: codes.length, changed, alerts: alerts.length, sent }), 86400 * 10);
   },
 };
