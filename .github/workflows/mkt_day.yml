@@ -1,0 +1,31 @@
+name: mkt_day
+on:
+  schedule:
+    - cron: '50 6 * * 1-5'   # 14:50 台北：收盤行情
+    - cron: '45 8 * * 1-5'   # 16:45 三大法人
+    - cron: '20 10 * * 1-5'  # 18:20
+    - cron: '40 13 * * 1-5'  # 21:40 融資融券
+    - cron: '30 14 * * 1-5'  # 22:30
+    - cron: '20 23 * * 0-4'  # 07:20 隔天早上補漏（GitHub 排程常延遲或跳過，缺哪一塊補哪一塊，重跑無害）
+  workflow_dispatch: {}
+permissions:
+  contents: write
+  actions: write
+concurrency: { group: mkt_day, cancel-in-progress: false }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: claude/morning-report-migration-74bldm }
+      - name: 全市場行情、法人、融資券、除權息、本益比、產業別
+        run: python3 tools/mkt_day.py --fix 3
+      - name: commit
+        run: |
+          git config user.name "盤中報價"; git config user.email "noreply@anthropic.com"
+          git add mkt && (git diff --cached --quiet && echo "no change" || (git commit -m "全市場資料 $(TZ=Asia/Taipei date +%m/%d)" && git pull --rebase origin claude/morning-report-migration-74bldm && git push origin HEAD:claude/morning-report-migration-74bldm))
+      - name: 觸發 Pages 部署（GITHUB_TOKEN 的 commit 不會自動觸發）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref claude/morning-report-migration-74bldm
