@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const A = window.APP, fetch = A.fetch; const { $, esc, fmt, fmtP, pct, sgn, cls, md, ymd8, fmtD8, D, LIVE, tpeNow, marketPhase, j1Rows, getJSON, tick, limits } = A;
-  const isIdx = c => c === 'TSE01' || c === 'OTC01', isFut = c => c === 'FUT', isETF = c => /^00/.test(c || '');
+  const isUS = c => /^US:/.test(c || ''), isIdx = c => c === 'TSE01' || c === 'OTC01' || isUS(c), isFut = c => c === 'FUT', isETF = c => /^00/.test(c || '');
   const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
   const MINS = ['1', '5', '15', '30', '60'];
   const isMin = p => MINS.includes(p), isDay = p => p === 'D' || p === 'A';
@@ -41,7 +41,7 @@
   function adjustBars(bars, events, code) {
     // 向後還原：每個除權息日之前的 o/h/l/c × 係數、量 ÷ 係數（係數＝參考價／前一日收盤，與證交所一致，含減資／分割）
     const out = bars.map(b => b.slice());
-    if (code === 'TSE01' || code === 'OTC01') return out;
+    if (isIdx(code)) return out;
     const evs = events.slice().sort((x, y) => x[0] < y[0] ? -1 : 1);
     evs.forEach(([d, f]) => {
       let i = out.findIndex(b => b[0] >= d);
@@ -172,13 +172,13 @@
   function niceStep(r) { const p = Math.pow(10, Math.floor(Math.log10(r || 1))); const f = r / p; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p; }
   // ---------- 資料 ----------
   // 股票池與前 100 大 ETF 用 data/kl（2016 年起）；其餘全市場用 data/x/s（證交所／櫃買每日行情，約一年），再向鉅亨補更早的日K
-  function qOf(code) { const q = D.quotes || {}; if (code === 'TSE01') return (q.index || {}).t00; if (code === 'OTC01') return (q.index || {}).o00; if (code === 'FUT') return A.futNear(); return (q.items || []).find(x => x.code === code); }
+  function qOf(code) { const q = D.quotes || {}; if (code === 'TSE01') return (q.index || {}).t00; if (code === 'OTC01') return (q.index || {}).o00; if (code === 'FUT') return A.futNear(); if (isUS(code)) return A.usQ(code); return (q.items || []).find(x => x.code === code); }
   function liveBar(code, bars) {
     const x = qOf(code); if (!x || !x.date || x.last == null || !x.time) return null;
     const d = ymd8(x.date); if (bars.length && d <= bars[bars.length - 1][0]) return null;
     if (!isIdx(code) && x.est && !x.vol) return null; // 開盤前試撮：還沒有成交，不畫當天的 K
     const o = x.open != null ? x.open : x.last;
-    return [d, o, Math.max(x.high != null ? x.high : x.last, x.last, o), Math.min(x.low != null ? x.low : x.last, x.last, o), x.last, x.vol || 0, true];
+    return [d, o, Math.max(x.high != null ? x.high : x.last, x.last, o), Math.min(x.low != null ? x.low : x.last, x.last, o), x.last, x.vol || 0, isUS(code) ? x.trading : true];
   }
   const X = {};
   async function xinfo(code) { if (X[code] && Date.now() - X[code].at < 1800000) return X[code]; if (isIdx(code) || isFut(code)) return null; try { X[code] = await getJSON(`data/x/s/${code}.json`); X[code].at = Date.now(); } catch (e) { return null; } return X[code]; }
@@ -190,10 +190,19 @@
     if (new Set(T).size !== T.length) throw new Error('cnyes 資料混到別的商品'); // 同一時間好幾筆＝混到別的商品，不能用
     return T.map((t, i) => [t, d.o[i], d.h[i], d.l[i], d.c[i], (d.v || [])[i] || 0]).filter(b => b[4] > 0 && b[1] > 0).sort((a, b) => a[0] - b[0]);
   }
-  const symOf = code => isIdx(code) ? `TWS:${code}:INDEX` : `TWS:${code}:STOCK`;
+  const symOf = code => isUS(code) ? `GI:${code.slice(3)}:INDEX` : isIdx(code) ? `TWS:${code}:INDEX` : `TWS:${code}:STOCK`;
   const isoT = t => new Date(t * 1000 + 8 * 3600000).toISOString();
+  // 美股：歷史用 data/us（每天更新），最近幾天向鉅亨補；鉅亨日K的時間點不確定是哪個時區，挑一個不會出現週末的換算
+  async function usDaily(code) {
+    const c = code.slice(3); const [a, h] = await Promise.all([getJSON(`data/us/${c}.json`).catch(() => null), cnHist(symOf(code), 'D', 90).catch(() => [])]); if (!a && !h.length) return null;
+    const bars = a ? a.bars.map(b => [...b, 0]) : []; const last = bars.length ? bars[bars.length - 1][0] : ''; const wd = d => new Date(d + 'T00:00:00Z').getUTCDay() % 6 === 0;
+    const F = [t => isoT(t).slice(0, 10), t => A.ny(t).date].map(f => h.map(b => [f(b[0]), b[1], b[2], b[3], b[4], 0])).find(L => L.length && !L.some(b => wd(b[0])) && L.filter(b => bars.length && b[0] <= last).every(b => { const m = bars.find(z => z[0] === b[0]); return !m || Math.abs(m[4] / b[4] - 1) < .002; }));
+    if (F) F.forEach(b => { if (b[0] > last) bars.push(b); }); const q = A.usQ(code); if (q) while (bars.length && bars[bars.length - 1][0] >= q.date) bars.pop(); // 報價那一天的 K 一律用報價畫，才會跟上面的數字一致
+    return bars.length ? { code, name: (A.US.list.find(x => x[0].split(':')[1] === c) || [, c])[1], bars, fac: [], src: 'us', qd: q && q.date } : null;
+  }
   async function daily(code) {
-    const c = K.cache[code]; if (c && Date.now() - c.at < 600000) return c;
+    const c = K.cache[code]; if (c && Date.now() - c.at < 600000 && (!isUS(code) || c.qd === (A.usQ(code) || {}).date)) return c;
+    if (isUS(code)) { if (!A.usQ(code)) await A.usPoll(true); const o = await usDaily(code); if (o) { o.at = Date.now(); K.cache[code] = o; } return o; }
     let out = null; const kl = (await A.klIndex()).some(x => x.code === code);
     if (kl) {
       const [a, b] = await Promise.all([getJSON(`data/kl/${code}.json`).catch(() => null), getJSON(`data/k/${code}.json`).catch(() => null)]);
@@ -219,7 +228,7 @@
     let raw; const res = p === '30' ? '15' : p; const days = { 1: 5, 5: 15, 15: 40, 60: 160 }[res];
     if (isFut(code)) raw = (await A.cnyesBars(res)).map(b => [b.t, b.o, b.h, b.l, b.c, b.v]); else raw = await cnHist(symOf(code), res, days);
     let bars = raw.map(b => [isoT(b[0]).slice(0, 16).replace('T', ' '), b[1], b[2], b[3], b[4], isIdx(code) ? 0 : b[5]]);
-    if (!isFut(code)) bars = bars.filter(b => b[0].slice(11) >= '08:59' && b[0].slice(11) <= '13:31');
+    if (isUS(code)) bars = bars.filter((b, i) => { const z = A.ny(raw[i][0]); return z.hm >= 569 && z.hm < 960; }); else if (!isFut(code)) bars = bars.filter(b => b[0].slice(11) >= '08:59' && b[0].slice(11) <= '13:31');
     if (p === '30') bars = merge(bars, b => b[0].slice(0, 14) + (+b[0].slice(14, 16) < 30 ? '00' : '30'));
     MB[k] = { at: Date.now(), bars }; return bars;
   }
@@ -230,7 +239,7 @@
   }
   function pkey(d, p) { if (p === 'Y') return d.slice(0, 4); if (p === 'Q') return d.slice(0, 4) + 'Q' + Math.ceil(+d.slice(5, 7) / 3); if (p === 'M') return d.slice(0, 7); const t = new Date(d + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); return t.toISOString().slice(0, 10); }
   async function series(code, p) {
-    if (isMin(p)) { const bars = await minutes(code, p); const c = await daily(code).catch(() => null); if (!bars.length) return null; const s = { code, name: isFut(code) ? '台指期' : c ? c.name : code, bars, daily: c ? c.bars : bars, min: true, forming: marketPhase() === 'open' || (isFut(code) && A.futSession()) }; s.ind = indicators(bars); return s; }
+    if (isMin(p)) { const bars = await minutes(code, p); const c = await daily(code).catch(() => null); if (!bars.length) return null; const s = { code, name: isFut(code) ? '台指期' : c ? c.name : code, bars, daily: c ? c.bars : bars, min: true, forming: isUS(code) ? !!(A.usQ(code) || {}).trading : marketPhase() === 'open' || (isFut(code) && A.futSession()) }; s.ind = indicators(bars); return s; }
     if (isFut(code)) return { code, name: '台指期', bars: [], daily: [], fut: true };
     const c = await daily(code); if (!c) return null;
     let base = c.bars, adj = false;
@@ -241,6 +250,7 @@
     const s = { code, name: c.name, bars, daily: base, adj, src: c.src };
     // 最右一根是不是「還沒走完」：日K＝盤中；週／月／季／年K＝現在這一期
     s.forming = isDay(p) || p === 'T' ? last === today && marketPhase() === 'open' : base.length > 0 && pkey(last, p) === pkey(today, p) && !(p === 'W' && t.getDay() === 5 && marketPhase() !== 'open' && last === today) && !(p === 'W' && (t.getDay() === 6 || t.getDay() === 0));
+    if (isUS(code)) { const n = A.ny(Date.now() / 1000), on = !!(A.usQ(code) || {}).trading, w = new Date(n.date + 'T00:00:00Z').getUTCDay(); s.forming = isDay(p) || p === 'T' || p === 'X' ? on : base.length > 0 && pkey(last, p) === pkey(n.date, p) && !(p === 'W' && !on && (w % 6 === 0 || (w === 5 && last === n.date))); }
     if (!isIdx(code)) {
       const steps = (await pers())[code];
       if (steps && steps.length) { let ratio = null; if (adj) { ratio = {}; const raw = {}; c.bars.forEach(b => raw[b[0]] = b[4]); base.forEach(b => { if (raw[b[0]]) ratio[b[0]] = b[4] / raw[b[0]]; }); } let j = 0; s.eps = bars.map(b => { while (j + 1 < steps.length && steps[j + 1][0] <= b[0]) j++; const e = steps[j][0] <= b[0] ? steps[j][1] : 0; return e > 0 ? e * (ratio ? (ratio[b[0]] || 1) : 1) : 0; }); if (!s.eps.some(v => v > 0)) s.eps = null; }
@@ -300,7 +310,7 @@
   }
   function drawK(s) {
     const cv = $('#ccanvas'), T = theme(), panes = K.panes.filter(p => PANES[p]); const wide = cv.parentElement.clientWidth > 620;
-    const mainH = wide ? 380 : 320, volH = 58, pH = 78, gap = 16, axis = 18; const H = 18 + mainH + gap + volH + panes.length * (pH + gap) + axis;
+    const mainH = wide ? 380 : 320, noV = !K.series.bars.some(b => b[5]), volH = noV ? 0 : 58, pH = 78, gap = 16, axis = 18; const H = 18 + mainH + gap + (noV ? 0 : volH) + (noV ? -gap : 0) + panes.length * (pH + gap) + axis;
     const { ctx, W } = canvas(cv, H); const all = s.bars; if (!all.length) return;
     clampView();
     const endI = K.end == null ? all.length : K.end, st = Math.max(0, endI - K.n), n = endI - st; const p = K.period;
@@ -346,12 +356,12 @@
       const srY = []; sr.forEach(l => { const c = l.kind === 'R' ? T.up : T.down; ctx.strokeStyle = c; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(padL, y(l.v)); ctx.lineTo(W - padR, y(l.v)); ctx.stroke(); ctx.setLineDash([]); F(10.5, 600); const t = `${l.kind === 'R' ? '壓力' : '支撐'} ${fmtP(+l.v.toFixed(2))} 碰 ${l.n} 次`, w = ctx.measureText(t).width; let ty = y(l.v) + (l.kind === 'R' ? -8 : 8); while (srY.some(q => Math.abs(q - ty) < 14)) ty += l.kind === 'R' ? -14 : 14; srY.push(ty); ctx.fillStyle = T.paper; ctx.globalAlpha = .85; ctx.fillRect(padL + 1, ty - 7, w + 6, 14); ctx.globalAlpha = 1; ctx.fillStyle = c; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, padL + 4, ty); });
       const ly = srY; levels.forEach(l => { const c = T.col(l.color); ctx.strokeStyle = c; ctx.lineWidth = 1.3; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(padL, y(l.v)); ctx.lineTo(W - padR, y(l.v)); ctx.stroke(); ctx.setLineDash([]); F(11, 700); let ty = y(l.v) - 8; while (ly.some(q => Math.abs(q - ty) < 13)) ty += 14; ly.push(ty); const t = `${l.label} ${fmtP(l.v)}`; const w = ctx.measureText(t).width; ctx.fillStyle = T.paper; ctx.globalAlpha = .8; ctx.fillRect(padL + 1, ty - 7, w + 6, 14); ctx.globalAlpha = 1; ctx.fillStyle = c; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, padL + 4, ty); });
     });
-    const tag = (yy, t, c, fc) => { ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(W - padR + 1, yy - 8, padR - 2, 16, 3); ctx.fill(); ctx.fillStyle = fc || T.paper; F(10.5, 700); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, W - padR + 5, yy + .5); };
-    { const b = all[endI - 1], pv = endI > 1 ? all[endI - 2][4] : b[1], c = b[4] >= pv ? T.up : T.down; if (K.end == null) { ctx.strokeStyle = c; ctx.setLineDash([2, 3]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x(endI - 1), y(b[4])); ctx.lineTo(W - padR, y(b[4])); ctx.stroke(); ctx.setLineDash([]); tag(y(b[4]), fmtP(b[4]), c, '#fff'); } }
+    const tag = (yy, t, c, fc) => { ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(W - padR + 1, yy - 8, padR - 2, 16, 3); ctx.fill(); ctx.fillStyle = fc || T.paper; F(10.5, 700); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, W - padR + 5, yy + .5); }; const tagV = v => v >= 10000 ? fmt(v, 0) : fmtP(v);
+    { const b = all[endI - 1], pv = endI > 1 ? all[endI - 2][4] : b[1], c = b[4] >= pv ? T.up : T.down; if (K.end == null) { ctx.strokeStyle = c; ctx.setLineDash([2, 3]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x(endI - 1), y(b[4])); ctx.lineTo(W - padR, y(b[4])); ctx.stroke(); ctx.setLineDash([]); tag(y(b[4]), tagV(b[4]), c, '#fff'); } }
     if (poc) { F(10, 700); ctx.fillStyle = T.now; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom'; ctx.fillText('量最大 ' + fmtP(isFut(s.code) ? Math.round(poc) : A.toTick(poc, s.code)), W - padR - 3, y(poc) - 2); }
     // ---- 量 ----
     const cur = K.cur == null ? endI - 1 : Math.max(st, Math.min(endI - 1, K.cur)); let top = mt + mainH + gap; const legend = (yy, items) => { let xx = padL + 1; items.forEach(([t, c, w]) => { F(10.5, w || 600); ctx.fillStyle = c; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.fillText(t, xx, yy - 2); xx += ctx.measureText(t).width + 8; }); };
-    { let vm = 1; for (let i = st; i < endI; i++) vm = Math.max(vm, all[i][5]); for (let i = st; i < endI; i++) { const b = all[i]; ctx.fillStyle = b[4] >= (i ? all[i - 1][4] : b[1]) ? T.up : T.down; ctx.globalAlpha = .62; const h = b[5] / vm * volH; ctx.fillRect(x(i) - bw / 2, top + volH - h, bw, h); } ctx.globalAlpha = 1; const V = s.ind.V5 || (s.ind.V5 = [smaArr(all.map(b => b[5]), 5), smaArr(all.map(b => b[5]), 20)]); path(V[0], v => top + volH - Math.min(1, v / vm) * volH, T.ma[0], 1); path(V[1], v => top + volH - Math.min(1, v / vm) * volH, T.ma[2], 1); const u = isIdx(s.code) || isFut(s.code) ? '' : ' 張'; legend(top, [['量 ' + (all[cur][5] ? fmt(all[cur][5], 0) + u : '—'), T.fg], ['5 均量 ' + (V[0][cur] ? fmt(V[0][cur], 0) : '—'), T.ma[0]], ['20 均量 ' + (V[1][cur] ? fmt(V[1][cur], 0) : '—'), T.ma[2]]]); top += volH + gap; }
+    if (noV) top = mt + mainH + gap; else { let vm = 1; for (let i = st; i < endI; i++) vm = Math.max(vm, all[i][5]); for (let i = st; i < endI; i++) { const b = all[i]; ctx.fillStyle = b[4] >= (i ? all[i - 1][4] : b[1]) ? T.up : T.down; ctx.globalAlpha = .62; const h = b[5] / vm * volH; ctx.fillRect(x(i) - bw / 2, top + volH - h, bw, h); } ctx.globalAlpha = 1; const V = s.ind.V5 || (s.ind.V5 = [smaArr(all.map(b => b[5]), 5), smaArr(all.map(b => b[5]), 20)]); path(V[0], v => top + volH - Math.min(1, v / vm) * volH, T.ma[0], 1); path(V[1], v => top + volH - Math.min(1, v / vm) * volH, T.ma[2], 1); const u = isIdx(s.code) || isFut(s.code) ? '' : ' 張'; legend(top, [['量 ' + (all[cur][5] ? fmt(all[cur][5], 0) + u : '—'), T.fg], ['5 均量 ' + (V[0][cur] ? fmt(V[0][cur], 0) : '—'), T.ma[0]], ['20 均量 ' + (V[1][cur] ? fmt(V[1][cur], 0) : '—'), T.ma[2]]]); top += volH + gap; }
     // ---- 副圖 ----
     panes.forEach(pn => {
       const P = PANES[pn], t0 = top; top += pH + gap; const LC = [T.ma[0], T.ma[1], T.ma[2], T.ma[3]]; const f = (v, d) => v == null ? '—' : fmt(v, d == null ? P.d : d) + (P.u || '');
@@ -369,17 +379,25 @@
     });
     // ---- 上方均線讀數、十字線 ----
     if (K.ov.ma) legend(mt, mas.slice(0, wide ? 6 : 4).map(m => { const a = smaOf(s, m); const v = a[cur], pv = cur ? a[cur - 1] : null; return [`${isDay(p) ? DAYCH[m] : m} ${v == null ? '—' : fmtP(v >= 1000 ? Math.round(v) : +v.toFixed(2))}${v != null && pv != null ? (v > pv ? '↗' : v < pv ? '↘' : '→') : ''}`, maCol(m), 700]; }));
-    if (K.cur != null) { ctx.strokeStyle = T.fg; ctx.globalAlpha = .55; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(x(cur), mt); ctx.lineTo(x(cur), H - axis); ctx.moveTo(padL, y(all[cur][4])); ctx.lineTo(W - padR, y(all[cur][4])); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; tag(y(all[cur][4]), fmtP(all[cur][4]), T.fg); }
+    if (K.cur != null) { ctx.strokeStyle = T.fg; ctx.globalAlpha = .55; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(x(cur), mt); ctx.lineTo(x(cur), H - axis); ctx.moveTo(padL, y(all[cur][4])); ctx.lineTo(W - padR, y(all[cur][4])); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; tag(y(all[cur][4]), tagV(all[cur][4]), T.fg); }
     K.geo = { st, n, padL, step, plotW }; readout(s, cur);
   }
-  function axisLabel(all, i, p, n) { const d = all[i][0], q = i ? all[i - 1][0] : ''; if (!q) return null; if (isMin(p)) { if (p === '1') return +d.slice(14, 16) === 0 ? d.slice(11, 16) : null; return d.slice(0, 10) !== q.slice(0, 10) ? `${+d.slice(5, 7)}/${+d.slice(8, 10)}` : null; } if (isDay(p)) { if (n < 45) return pkey(d, 'W') !== pkey(q, 'W') ? `${+d.slice(5, 7)}/${+d.slice(8, 10)}` : null; return d.slice(0, 7) !== q.slice(0, 7) ? (n > 260 ? (d.slice(5, 7) === '01' ? d.slice(0, 4) : null) : +d.slice(5, 7) === 1 ? d.slice(0, 4) : +d.slice(5, 7) + '月') : null; } if (p === 'W') return pkey(d, 'Q') !== pkey(q, 'Q') ? (d.slice(5, 7) <= '03' ? d.slice(0, 4) : +d.slice(5, 7) + '月') : null; if (p === 'Y') return d.slice(0, 4); return d.slice(0, 4) !== q.slice(0, 4) ? d.slice(0, 4) : null; }
+  function axisLabel(all, i, p, n) { const d = all[i][0], q = i ? all[i - 1][0] : ''; if (!q) return null; if (isMin(p)) { if (isUS(K.code) && p !== '1') return Date.parse(d.replace(' ', 'T')) - Date.parse(q.replace(' ', 'T')) > 4 * 36e5 ? `${+d.slice(5, 7)}/${+d.slice(8, 10)}` : null; if (p === '1') return +d.slice(14, 16) === 0 ? d.slice(11, 16) : null; return d.slice(0, 10) !== q.slice(0, 10) ? `${+d.slice(5, 7)}/${+d.slice(8, 10)}` : null; } if (isDay(p)) { if (n < 45) return pkey(d, 'W') !== pkey(q, 'W') ? `${+d.slice(5, 7)}/${+d.slice(8, 10)}` : null; return d.slice(0, 7) !== q.slice(0, 7) ? (n > 260 ? (d.slice(5, 7) === '01' ? d.slice(0, 4) : null) : +d.slice(5, 7) === 1 ? d.slice(0, 4) : +d.slice(5, 7) + '月') : null; } if (p === 'W') return pkey(d, 'Q') !== pkey(q, 'Q') ? (d.slice(5, 7) <= '03' ? d.slice(0, 4) : +d.slice(5, 7) + '月') : null; if (p === 'Y') return d.slice(0, 4); return d.slice(0, 4) !== q.slice(0, 4) ? d.slice(0, 4) : null; }
   function volProfile(bars, N) { let lo = Infinity, hi = -Infinity; bars.forEach(b => { lo = Math.min(lo, b[3]); hi = Math.max(hi, b[2]); }); const step = (hi - lo) / N || 1, bins = new Array(N).fill(0); bars.forEach(b => { const a = Math.max(0, Math.floor((b[3] - lo) / step)), z = Math.min(N - 1, Math.floor((b[2] - lo) / step)); for (let j = a; j <= z; j++) bins[j] += b[5] / (z - a + 1); }); const max = Math.max(...bins, 1); return { lo, step, bins, max, poc: lo + step * (bins.indexOf(max) + .5) }; }
   function readout(s, i) {
     const el = $('#cread'), b = s.bars[i]; if (K.cur == null) { el.hidden = true; return; } const pv = i ? s.bars[i - 1][4] : null, g = pv ? (b[4] / pv - 1) * 100 : null; el.hidden = false;
-    const u = isIdx(s.code) || isFut(s.code) ? '' : ' 張'; el.innerHTML = `<b>${esc(s.min ? b[0].slice(5) : b[0])}${b[6] ? ' 今天' : ''}</b><span>開 ${fmtP(b[1])}</span><span>高 ${fmtP(b[2])}</span><span>低 ${fmtP(b[3])}</span><span>收 <b class="${cls(g)}">${fmtP(b[4])}</b> <i class="${cls(g)}">${pct(g)}</i></span><span>振幅 ${pv ? ((b[2] - b[3]) / pv * 100).toFixed(2) + '%' : '—'}</span>${b[5] ? `<span>量 ${fmt(b[5], 0)}${u}</span>` : ''}${s.eps && s.eps[i] > 0 ? `<span>本益比 ${(b[4] / s.eps[i]).toFixed(1)}</span>` : ''}`;
+    const u = isIdx(s.code) || isFut(s.code) ? '' : ' 張'; el.innerHTML = `<b>${esc(s.min ? b[0].slice(5) : b[0])}${b[6] ? isUS(s.code) ? ' 盤中' : ' 今天' : ''}</b><span>開 ${fmtP(b[1])}</span><span>高 ${fmtP(b[2])}</span><span>低 ${fmtP(b[3])}</span><span>收 <b class="${cls(g)}">${fmtP(b[4])}</b> <i class="${cls(g)}">${pct(g)}</i></span><span>振幅 ${pv ? ((b[2] - b[3]) / pv * 100).toFixed(2) + '%' : '—'}</span>${b[5] ? `<span>量 ${fmt(b[5], 0)}${u}</span>` : ''}${s.eps && s.eps[i] > 0 ? `<span>本益比 ${(b[4] / s.eps[i]).toFixed(1)}</span>` : ''}`;
   }
   // ---------- 分時 ----------
+  // 美股分時：台灣時間的橫軸（冬令 22:30–05:00，夏令 21:30–04:00），走勢用鉅亨 5 分 K，每點放在那 5 分鐘結束的時間
+  function usTl(s) {
+    const x = qOf(s.code), T0 = x ? x.t : [], hms = t => isoT(t).slice(11, 19); const st = T0.length && A.ny(T0[0][0]).hm; const o = T0.length ? (() => { const [h, m] = hms(T0[0][0] - (st - 570) * 60).split(':').map(Number); return h + m / 60; })() : 22.5; const hs = o % 1 ? [Math.ceil(o), 0] : [o, 0];
+    const lb = [[o * 3600, `${Math.floor(o)}:${o % 1 ? '30' : '00'}`]]; for (let h = hs[0] + 1; h < o + 6; h++) lb.push([h * 3600, String(h % 24)]); lb.push([(o + 6.5) * 3600, `${(o + 6.5) % 24}:00`]);
+    const S = { tmin: o * 3600, tmax: (o + 6.5) * 3600, wrap: true, grid: lb.map(l => l[0]), labels: lb }; const ticks = T0.length ? [[hms(T0[0][0]), T0[0][2], null]].concat(T0.map((t, i) => [i === T0.length - 1 && x.trading && x.time ? x.time : hms(t[0] + 300), i === T0.length - 1 ? x.last : t[1], null])) : [];
+    const b = s.daily.filter(z => !x || z[0] < x.date); return { x, fut: false, S, ticks, day: x ? x.date : '', prev: x ? x.prev : null, pb: b[b.length - 1], lp: x ? x.last : null, open: x && x.trading, same: !!x, which: null };
+  }
   function tlData(s) {
+    if (isUS(s.code)) return usTl(s);
     const code = K.code, x = qOf(code), fut = isFut(code), which = fut ? A.futShow() : null, key = fut ? (which === 'night' ? 'FUTN' : 'FUT') : code;
     const S = A.SESS[fut ? (which === 'night' ? 'futnight' : 'futday') : 'stock'];
     const ticks = A.tks(key).filter(t => fut || t[0] <= '13:30:59');
@@ -401,7 +419,7 @@
     const lim = !t.fut && !isIdx(s.code) ? limits(prev, s.code) : null; const cdp = K.ov.cdp && t.pb ? (([, , h, l, c]) => { const m = (h + l + 2 * c) / 4; return [['AH', m + h - l], ['NH', 2 * m - l], ['CDP', m], ['NL', 2 * m - h], ['AL', m - h + l]]; })(t.pb) : null;
     const span = Math.max(hi - prev, prev - lo, prev * .003) * 1.1; lo = prev - span; hi = prev + span; const y = v => mt + (hi - v) / (hi - lo) * pH;
     ctx.lineWidth = 1; S.grid.forEach(g => { const xx = Math.round(X0(g)) + .5; ctx.strokeStyle = T.line; ctx.beginPath(); ctx.moveTo(xx, mt); ctx.lineTo(xx, H - axis); ctx.stroke(); });
-    F(10.5); ctx.fillStyle = T.muted; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; let lx = -99; S.labels.forEach(([v, q], i) => { const xx = Math.min(padL + pw - 14, Math.max(padL + 8, X0(v))); if (xx - lx < 24) return; ctx.fillText(q, xx, H - axis + 4); lx = xx; });
+    F(10.5); ctx.fillStyle = T.muted; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; let lx = -99; S.labels.forEach(([v, q], i) => { const xx = Math.min(padL + pw - 14, Math.max(padL + (q.length > 3 ? 12 : 8), X0(v))); if (xx - lx < 24) return; ctx.fillText(q, xx, H - axis + 4); lx = xx; });
     [1, .5, 0, -.5, -1].forEach(k => { const v = prev + span * k / 1.1, yy = Math.round(y(v)) + .5; ctx.strokeStyle = k ? T.line : T.now; ctx.setLineDash(k ? [] : [5, 4]); ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(W - padR, yy); ctx.stroke(); ctx.setLineDash([]); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; F(10.5, 600); ctx.fillStyle = k > 0 ? T.up : k < 0 ? T.down : T.now; ctx.fillText(fmtP(+v.toFixed(2)), W - padR + 5, yy - (k ? 5 : 0)); if (k) { F(9.5); ctx.fillText(pct((v / prev - 1) * 100), W - padR + 5, yy + 6); } });
     if (K.ov.vp && ticks.length > 5 && !isIdx(s.code)) { const v = tickProfile(ticks); const arr = [...v.entries()], mx = Math.max(...arr.map(q => q[1]), 1); const h = Math.max(1, Math.min(6, pH / ((hi - lo) / (arr.length > 1 ? tick(prev, s.code) : 1)) - 1)); arr.forEach(([p0, q]) => { ctx.globalAlpha = q === mx ? .45 : .2; ctx.fillStyle = T.now; const w = q / mx * pw * .3; ctx.fillRect(W - padR - w, y(p0) - h / 2, w, h); }); ctx.globalAlpha = 1; }
     if (cdp) cdp.forEach(([q, v]) => { if (v > hi || v < lo) return; ctx.strokeStyle = T.ma[1]; ctx.globalAlpha = .7; ctx.setLineDash([2, 4]); ctx.beginPath(); ctx.moveTo(padL, y(v)); ctx.lineTo(W - padR, y(v)); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; F(10, 600); ctx.fillStyle = T.ma[1]; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.fillText(`${q} ${fmtP(+v.toFixed(2))}`, padL + 3, y(v) - 1); });
@@ -440,7 +458,7 @@
     else if (last) { v = last[4]; prev = pb ? pb[4] : null; day = last[0]; o = { open: last[1], high: last[2], low: last[3], vol: last[5] }; src = '收盤'; if (s.src && s.code) { const r = X[K.code]; const fx = r && r.fac && r.fac.find(e => e[0] === last[0]); if (fx && prev) prev *= fx[1]; } }
     const chg = v != null && prev ? v - prev : null, g = chg == null ? null : chg / prev * 100; const c = cls(chg); const lim = !isIdx(K.code) && !isFut(K.code) && prev ? limits(prev, K.code) : null;
     $('#ctitle').textContent = s.name; $('#ccode').textContent = isIdx(K.code) || isFut(K.code) ? '' : s.code; $('#cprice').innerHTML = `<b class="${c}">${v == null ? '—' : fmtP(v)}</b><span class="${c}">${chg == null ? '' : `${chg > 0 ? '▲' : chg < 0 ? '▼' : ''} ${fmtP(Math.abs(+chg.toFixed(2)))}<br>${pct(g)}`}</span>${lim && v === lim.up ? '<em class="lim up">漲停</em>' : lim && v === lim.dn ? '<em class="lim dn">跌停</em>' : ''}${x && x.est && xok ? '<em class="est">試算價</em>' : ''}`;
-    const old = A.ageText(x, K.code); $('#csub').innerHTML = `${esc((day || '').slice(5).replace('-', '/').replace(/^0/, ''))} ${esc(tm)}　${src}${old && xok && tm ? `，<i class="late">${old}</i>` : ''}`;
+    const old = A.ageText(x, K.code), us = isUS(K.code); $('#csub').innerHTML = `${esc((day || '').slice(5).replace('-', '/').replace(/^0/, ''))} ${us ? (x && x.trading ? '美股盤中' : '美股收盤') + (tm ? '，台灣時間 ' + esc(tm.slice(0, 5)) : '') : esc(tm)}　${us && src === '收盤' ? '歷史資料' : src}${old && xok && tm ? `，<i class="late">${old}</i>` : ''}`;
     const i = X[K.code]; const turn = i && i.sh && o.vol ? o.vol / i.sh * 100 : null, vr = !isIdx(K.code) && !isFut(K.code) && a.length > 6 && o.vol ? o.vol / (a.slice(-6, -1).reduce((q, b) => q + b[5], 0) / 5) : null; const cell = (k, w, q) => `<span><small>${k}</small><b class="${q || ''}">${w}</b></span>`; const pc = w => w == null || !prev ? '' : cls(w - prev);
     const fp = w => isIdx(K.code) && w > 1000 ? fmt(w, 0) : fmtP(w);
     $('#cstat').innerHTML = cell('開', fp(o.open), pc(o.open)) + cell('高', fp(o.high), pc(o.high)) + cell('低', fp(o.low), pc(o.low)) + cell(isFut(K.code) ? '參考' : '昨收', fp(prev)) + (isIdx(K.code) ? cell('振幅', o.high && prev ? ((o.high - o.low) / prev * 100).toFixed(2) + '%' : '—') : cell('量', o.vol ? fmt(o.vol, 0) : '—')) + (vr != null ? cell('量比', vr.toFixed(2)) : '') + (turn != null ? cell('周轉率', turn.toFixed(2) + '%') : '') + (isIdx(K.code) || isFut(K.code) ? '' : cell('振幅', o.high && prev ? ((o.high - o.low) / prev * 100).toFixed(2) + '%' : '—'));
@@ -513,8 +531,8 @@
 
   // ---------- 開關、手勢 ----------
   function tools() {
-    document.querySelectorAll('#cper [data-period]').forEach(b => b.setAttribute('aria-pressed', b.dataset.period === K.period)); const fut = isFut(K.code); document.querySelectorAll('#cper [data-period]').forEach(b => { b.hidden = fut && !(b.dataset.period === 'T' || isMin(b.dataset.period)); });
-    const T = K.period === 'T'; const O = T ? [['vp', '分價量'], ['cdp', 'CDP 五關']] : [['ma', '均線'], ['ded', '扣抵'], ['boll', '布林'], ['vp', '分價量'], ['sr', '支撐壓力'], ['gmma', '顧比'], ['river', '本益比河流'], ['log', '對數座標']];
+    document.querySelectorAll('#cper [data-period]').forEach(b => b.setAttribute('aria-pressed', b.dataset.period === K.period)); const fut = isFut(K.code); document.querySelectorAll('#cper [data-period]').forEach(b => { b.hidden = (fut && !(b.dataset.period === 'T' || isMin(b.dataset.period))) || (isUS(K.code) && b.dataset.period === 'A'); });
+    const T = K.period === 'T'; const O = T ? [['vp', '分價量'], ['cdp', 'CDP 五關']].filter(([k]) => !isUS(K.code) || k !== 'vp') : [['ma', '均線'], ['ded', '扣抵'], ['boll', '布林'], ['vp', '分價量'], ['sr', '支撐壓力'], ['gmma', '顧比'], ['river', '本益比河流'], ['log', '對數座標']].filter(([k]) => !isUS(K.code) || (k !== 'vp' && k !== 'river'));
     $('#cov').innerHTML = O.map(([k, t]) => `<button type="button" data-ov="${k}" aria-pressed="${!!K.ov[k]}">${t}</button>`).join(''); $('#cpn').hidden = T; $('#cpn').innerHTML = Object.entries(PANES).map(([k, p]) => `<button type="button" data-pane="${k}" aria-pressed="${K.panes.includes(k)}">${p.name}</button>`).join('');
   }
   let job = 0;
@@ -526,14 +544,15 @@
   }
   async function open(code) {
     const box = $('#chart'), was = !box.hidden; box.hidden = false; document.body.classList.add('vopen'); if (!was) { box.scrollTop = 0; try { history.pushState({ chart: 1 }, '', location.hash); } catch (e) {} }
-    K.code = code; K.series = null; K.four = {}; K.fourCode = null; if (isFut(code) && !(K.period === 'T' || isMin(K.period))) K.period = 'T'; const n = (await A.klIndex()).find(x => x.code === code) || A.uni(code); $('#ctitle').textContent = n ? n.name : isFut(code) ? '台指期' : code; $('#ccode').textContent = isIdx(code) || isFut(code) ? '' : code; $('#cprice').innerHTML = ''; $('#csub').textContent = '讀取中…'; $('#cstat').innerHTML = ''; $('#cbody').innerHTML = ''; $('#cread').hidden = true;
-    if (LIVE.tlLoaded && !LIVE.tlLoaded.has(code)) A.loadServerTicks(); await reload(false);
-    if (!A.liveQ(code) && !isFut(code)) { const kick = k => { if (K.code !== code || A.liveQ(code)) return; if (LIVE.busy) { if (k < 5) setTimeout(() => kick(k + 1), 700); return; } A.livePoll(true); }; kick(0); }
+    K.code = code; K.series = null; K.four = {}; K.fourCode = null; if (isFut(code) && !(K.period === 'T' || isMin(K.period))) K.period = 'T'; if (isUS(code) && K.period === 'A') K.period = 'D'; const n = isUS(code) ? { name: (A.US.list.find(x => 'US:' + x[0].split(':')[1] === code) || [, code])[1] } : (await A.klIndex()).find(x => x.code === code) || A.uni(code); $('#ctitle').textContent = n ? n.name : isFut(code) ? '台指期' : code; $('#ccode').textContent = isIdx(code) || isFut(code) ? '' : code; $('#cprice').innerHTML = ''; $('#csub').textContent = '讀取中…'; $('#cstat').innerHTML = ''; $('#cbody').innerHTML = ''; $('#cread').hidden = true;
+    if (isUS(code)) A.usPoll(true); else if (LIVE.tlLoaded && !LIVE.tlLoaded.has(code)) A.loadServerTicks(); await reload(false);
+    if (!A.liveQ(code) && !isFut(code) && !isUS(code)) { const kick = k => { if (K.code !== code || A.liveQ(code)) return; if (LIVE.busy) { if (k < 5) setTimeout(() => kick(k + 1), 700); return; } A.livePoll(true); }; kick(0); }
   }
   function close(fromPop) { if ($('#chart').hidden) return; $('#chart').hidden = true; document.body.classList.remove('vopen'); K.code = null; K.series = null; job++; if (!fromPop && history.state && history.state.chart) history.back(); }
   window.addEventListener('popstate', () => close(true)); $('#cclose').addEventListener('click', () => close()); document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
   // 有新報價：日K 以上的最後一根跟著變
-  let panelAt = 0; function onQuote() { const s = K.series; if (!s || $('#chart').hidden) return; if (s.min) { if (marketPhase() === 'open' || isFut(K.code)) { const k = K.code + '|' + K.period; if (!MB[k] || Date.now() - MB[k].at > 20000) { reload(true); return; } } head(s); return; } const keep = K.code; if (isFut(K.code)) { redraw(); return; } series(K.code, K.period).then(n => { if (n && K.code === keep && K.series === s) { K.series = n; redraw(); if (Date.now() - panelAt > 9000 && !document.activeElement.matches('#cbody input')) { panelAt = Date.now(); if (K.tab === 'deal' || (K.tab === 'ma' && K.what == null)) renderPanel(); } } }).catch(() => {}); }
+  let panelAt = 0; function onUS() { if ($('#chart').hidden || !isUS(K.code)) return; const c = K.code, p = K.period; if (!K.series) { reload(false); return; } series(c, p).then(n => { if (!n || K.code !== c || K.period !== p) return; $('#cmsg').hidden = true; K.series = n; redraw(); if (K.what == null && !(document.activeElement && document.activeElement.matches('#cbody input'))) renderPanel(); }).catch(() => {}); }
+  function onQuote() { const s = K.series; if (!s || $('#chart').hidden || isUS(K.code)) return; if (s.min) { if (marketPhase() === 'open' || isFut(K.code)) { const k = K.code + '|' + K.period; if (!MB[k] || Date.now() - MB[k].at > 20000) { reload(true); return; } } head(s); return; } const keep = K.code; if (isFut(K.code)) { redraw(); return; } series(K.code, K.period).then(n => { if (n && K.code === keep && K.series === s) { K.series = n; redraw(); if (Date.now() - panelAt > 9000 && !document.activeElement.matches('#cbody input')) { panelAt = Date.now(); if (K.tab === 'deal' || (K.tab === 'ma' && K.what == null)) renderPanel(); } } }).catch(() => {}); }
   $('#chart').addEventListener('click', e => {
     const q = s => e.target.closest(s); let b;
     if (b = q('[data-period]')) { K.period = b.dataset.period; store.set('k-period', K.period); reload(false); $('#cper [aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' }); }
@@ -556,5 +575,5 @@
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('touchmove', e => { if (cross || e.touches.length > 1) e.preventDefault(); }, { passive: false }); cv.addEventListener('contextmenu', e => e.preventDefault()); cv.addEventListener('mouseleave', () => { if (!pts.size) setCur(null); });
     cv.addEventListener('wheel', e => { if (!K.geo || K.geo.T) return; e.preventDefault(); K.n = Math.round(K.n * (e.deltaY > 0 ? 1.15 : .87)); clampView(); redraw(); }, { passive: false });
   })();
-  A.chart = { K, open, close, draw: redraw, onQuote, onTicks: code => { if ($('#chart').hidden) return; if (K.period === 'T' && (code == null || code === K.code || (isFut(K.code) && /^FUT/.test(code)))) redraw(); if (K.tab === 'deal' && Date.now() - panelAt > 9000) { panelAt = Date.now(); renderPanel(); } }, series, deduct, volProfile, isOpen: () => !$('#chart').hidden, refresh: () => { K.cache = {}; Object.keys(X).forEach(k => delete X[k]); if (K.code) reload(true); } };
+  A.chart = { K, open, close, draw: redraw, onQuote, onUS, onTicks: code => { if ($('#chart').hidden) return; if (K.period === 'T' && (code == null || code === K.code || (isFut(K.code) && /^FUT/.test(code)))) redraw(); if (K.tab === 'deal' && Date.now() - panelAt > 9000) { panelAt = Date.now(); renderPanel(); } }, series, deduct, volProfile, isOpen: () => !$('#chart').hidden, refresh: () => { K.cache = {}; Object.keys(X).forEach(k => delete X[k]); if (K.code) reload(true); } };
 })();

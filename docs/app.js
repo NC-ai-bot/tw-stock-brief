@@ -86,14 +86,35 @@
     const line = pts.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(''); const col = up ? 'var(--up)' : 'var(--down)';
     return `<svg class="usspark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path d="${line}L${W} ${H}L0 ${H}Z" fill="${col}" opacity=".14"/><path d="${line}" fill="none" stroke="${col}" stroke-width="1.5"/><line x1="0" x2="${W}" y1="${y(prev).toFixed(1)}" y2="${y(prev).toFixed(1)}" stroke="var(--muted)" stroke-width=".6" stroke-dasharray="3 3"/></svg>`;
   }
+  const usCode = k => 'US:' + k.split(':')[1];
+  // 美東時間（含夏令）；開盤 9:30＝台灣 22:30，夏令 21:30
+  const nyFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  function ny(sec) { const o = {}; nyFmt.formatToParts(new Date(sec * 1000)).forEach(x => { o[x.type] = x.value; }); return { date: `${o.year}-${o.month}-${o.day}`, hm: +o.hour * 60 + +o.minute }; }
   function usRender() {
     const has = US.list.some(([k]) => US.data[k]);
-    const html = has ? US.list.map(([k, name]) => { const d = US.data[k]; if (!d) return `<div class="uscard"><small>${name}</small><b>—</b></div>`; const c = cls(d.chg);
-      return `<div class="uscard"><small>${name}${d.trading ? '<i class="lv">盤中</i>' : ''}</small><b class="${c}">${d.last.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b><em class="${c}">${d.chg >= 0 ? '▲' : '▼'} ${Math.abs(d.chg).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}（${pct(d.pct)}）</em>${usSpark(d.pts, d.prev, d.chg >= 0)}</div>`; }).join('') : '<p class="empty">讀取中…</p>';
+    const html = has ? US.list.map(([k, name]) => { const d = US.data[k]; if (!d) return `<div class="uscard" data-k="${usCode(k)}"><small>${name}</small><b>—</b></div>`; const c = cls(d.chg);
+      return `<div class="uscard" data-k="${usCode(k)}" role="button" aria-label="看${name} K 線"><small>${name}${d.trading ? '<i class="lv">盤中</i>' : ''}<i class="go" aria-hidden="true"></i></small><b class="${c}">${d.last.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b><em class="${c}">${d.chg >= 0 ? '▲' : '▼'} ${Math.abs(d.chg).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}（${pct(d.pct)}）</em>${usSpark(d.pts, d.prev, d.chg >= 0)}</div>`; }).join('') : '<p class="empty">讀取中…</p>';
     const any = US.list.map(([k]) => US.data[k]).find(Boolean);
     const note = any ? `${any.day || ''}${any.trading ? '・盤中' : ' 收盤'}・鉅亨` : '';
     document.querySelectorAll('.usgrid').forEach(el => { el.innerHTML = html; }); document.querySelectorAll('.usnote').forEach(el => { el.textContent = note; });
   }
+  async function usOne(k, now) {
+    const r = await fetch(`https://ws.api.cnyes.com/ws/api/v1/charting/history?symbol=${k}&resolution=5&quote=1&from=${now}&to=${now - 5 * 86400}`, { cache: 'no-store' }); if (!r.ok) return;
+    const d = ((await r.json()) || {}).data || {}; const q = d.quote || {}; if (q['6'] == null) return;
+    const rows = (d.t || []).map((t, i) => [t, d.c[i], (d.o || d.c)[i], (d.h || d.c)[i], (d.l || d.c)[i]]).filter(x => x[1] > 0).sort((a, b) => a[0] - b[0]);
+    const L = rows[rows.length - 1], date = L ? ny(L[0]).date : '', day = L ? rows.filter(x => { const z = ny(x[0]); return z.date === date && z.hm >= 565 && z.hm <= 960; }) : []; // 以美東日期切出最後一個交易日
+    const last = q['6'], trading = !!q.isTrading, end = L ? L[0] + 300 : 0, at = trading ? now : Math.min(end, now);
+    US.data[k] = { last, chg: q['11'], pct: q['56'], prev: q['21'], trading, pts: day.map(x => x[1]), day: date ? `${+date.slice(5, 7)}/${+date.slice(8, 10)}` : '', date,
+      open: day.length ? day[0][2] : null, high: day.length ? Math.max(last, ...day.map(x => x[3])) : null, low: day.length ? Math.min(last, ...day.map(x => x[4])) : null, time: at ? new Date(at * 1000 + 288e5).toISOString().slice(11, 19) : '', t: day.map(x => [x[0], x[1], x[2]]) };
+  }
+  // 給 K 線頁用：US:DJI 這種代號的報價，欄位和台股一致
+  function usQ(code) { const it = US.list.find(([k]) => usCode(k) === code), d = it && US.data[it[0]]; return d && d.date ? { code, name: it[1], last: d.last, prev: d.prev, open: d.open, high: d.high, low: d.low, date: d.date, time: d.time, est: false, src: 'cnyes', trading: d.trading, t: d.t || [] } : null; }
+  // K 線頁開著美股時自己更新：盤中 15 秒，收盤後 5 分鐘確認一次
+  let usAt = 0; async function usPoll(force) {
+    const c = A.chart && A.chart.isOpen() && A.chart.K.code; if (!c || !/^US:/.test(c) || document.visibilityState !== 'visible') return; const it = US.list.find(([k]) => usCode(k) === c), x = usQ(c); if (!it) return;
+    if (!force && Date.now() - usAt < (x && x.trading ? 15000 : 300000)) return; usAt = Date.now(); try { await usOne(it[0], Math.floor(Date.now() / 1000)); } catch (e) { return; } if (A.chart.isOpen() && A.chart.K.code === c) A.chart.onUS();
+  }
+  setInterval(() => usPoll(false), 5000);
   async function usLoad(force) {
     if (US.busy || document.visibilityState !== 'visible' || !document.querySelector('.usgrid')) return;
     const trading = Object.values(US.data).some(d => d && d.trading);
@@ -102,14 +123,7 @@
     try {
       const now = Math.floor(Date.now() / 1000);
       await Promise.all(US.list.map(async ([k]) => {
-        try {
-          const r = await fetch(`https://ws.api.cnyes.com/ws/api/v1/charting/history?symbol=${k}&resolution=5&quote=1&from=${now}&to=${now - 4 * 86400}`, { cache: 'no-store' }); if (!r.ok) return;
-          const d = ((await r.json()) || {}).data || {}; const q = d.quote || {}; if (q['6'] == null) return;
-          const rows = (d.t || []).map((t, i) => [t, d.c[i]]).filter(x => x[1] != null).sort((a, b) => a[0] - b[0]);
-          const lastT = rows.length ? rows[rows.length - 1][0] : null; const dayOf = t => new Date((t - 5 * 3600) * 1000).toISOString().slice(0, 10); // 以美東日期切出最後一個交易日
-          const pts = lastT ? rows.filter(x => dayOf(x[0]) === dayOf(lastT)).map(x => x[1]) : [];
-          const dd = lastT ? dayOf(lastT) : ''; 
-          US.data[k] = { last: q['6'], chg: q['11'], pct: q['56'], prev: q['21'], trading: !!q.isTrading, pts, day: dd ? `${+dd.slice(5, 7)}/${+dd.slice(8, 10)}` : '' };
+        try { await usOne(k, now);
         } catch (e) {}
       }));
       try { localStorage.setItem('us-idx', JSON.stringify(US.data)); } catch (e) {}
@@ -438,7 +452,7 @@
   const CN = { at: {}, busy: new Set(), q: [] };
   function tlExpected() { const t = tpeNow(); const hm = t.getHours() * 60 + t.getMinutes(); return tlWantDay() !== 'last' && hm < 13 * 60 + 30 ? Math.max(0, hm - 9 * 60) : 270; }
   function cnFill(code, force) {
-    if (!code || code === 'FUT' || code === 'FUTN') return;
+    if (!code || code === 'FUT' || code === 'FUTN' || /^US:/.test(code)) return;
     const have = new Set((LIVE.ticks[code] || []).filter(t => t[3] !== 1).map(t => t[0].slice(0, 5))).size, exp = tlExpected();
     if (exp < 5 || (!force && have >= exp * 0.8)) return;
     const tn = tpeNow(); const open = tlWantDay() !== 'last' && tn.getHours() * 60 + tn.getMinutes() < 13 * 60 + 35;
@@ -573,7 +587,7 @@
     (q.items || []).forEach(x => set.add(x.code));
     MY.codes.forEach(c => set.add(c));
     j1Rows().forEach(x => set.add(x.code)); ((D.j1b_live || {}).exits || []).forEach(x => set.add(x.code));
-    { const c = A.chart && A.chart.isOpen() && A.chart.K.code; if (c && c !== 'FUT') set.add(c); }
+    { const c = A.chart && A.chart.isOpen() && A.chart.K.code; if (c && c !== 'FUT' && !/^US:/.test(c)) set.add(c); }
     return [...set];
   }
   function tlDayLabel(c) { const d = LIVE.td[c || 'TSE01']; return d && d !== tlKey().slice(3) ? fmtD8(d) + ' ' : ''; }
@@ -978,18 +992,18 @@
   // 中繼站連不上時：重要的幾檔直接問鉅亨（一檔一次，所以只問畫面上最重要的 24 檔，20 秒一輪）
   let bkAt = 0;
   async function backupQuotes(only) {
-    if (Date.now() - bkAt < (only ? 30000 : 20000)) return; bkAt = Date.now(); const q = D.quotes; if (!q) return; const L = only ? only.slice(0, 12) : [...new Set([].concat(A.chart && A.chart.isOpen() && A.chart.K.code !== 'FUT' ? A.chart.K.code : [], ['TSE01', 'OTC01'], j1Rows().map(x => x.code), MY.codes))].slice(0, 24); let ok = 0;
+    if (Date.now() - bkAt < (only ? 30000 : 20000)) return; bkAt = Date.now(); const q = D.quotes; if (!q) return; const L = only ? only.slice(0, 12) : [...new Set([].concat(A.chart && A.chart.isOpen() && A.chart.K.code !== 'FUT' && !/^US:/.test(A.chart.K.code) ? A.chart.K.code : [], ['TSE01', 'OTC01'], j1Rows().map(x => x.code), MY.codes))].slice(0, 24); let ok = 0;
     for (let i = 0; i < L.length; i += 6) await Promise.all(L.slice(i, i + 6).map(async c => { try { const ix = c === 'TSE01' || c === 'OTC01', now = Math.floor(Date.now() / 1000); const r = await fetch(`https://ws.api.cnyes.com/ws/api/v1/charting/history?symbol=TWS:${c}:${ix ? 'INDEX' : 'STOCK'}&resolution=1&quote=1&from=${now}&to=${now - 3 * 86400}`, { cache: 'no-store' }); if (!r.ok) return; const z = (((await r.json()) || {}).data || {}).quote || {}; if (z['6'] == null || !z['200007']) return; const iso = new Date(z['200007'] * 1000 + 8 * 3600000).toISOString(); q.index = q.index || {}; q.items = q.items || []; const t = c === 'TSE01' ? (q.index.t00 = q.index.t00 || { name: '加權指數' }) : c === 'OTC01' ? (q.index.o00 = q.index.o00 || { name: '櫃買指數' }) : (q.items.find(x => x.code === c) || (q.items.push({ code: c, name: uniName(c), kinds: [] }), q.items[q.items.length - 1])); const d = iso.slice(0, 10).replace(/-/g, ''); if (t.date > d) return; ok++; if (t.date === d && (t.time || '') > iso.slice(11, 19)) return; Object.assign(t, { last: z['6'], chg: z['11'], chg_pct: z['56'], prev: z['21'], open: z['19'], high: z['12'], low: z['13'], est: false, date: d, time: iso.slice(11, 19), src: 'cnyes' }); } catch (e) {} }));
     // 開盤 20 分鐘後，兩個來源的加權指數都還停在前一天＝臨時休市（颱風假），今天就不再當開盤日
     const tn = tpeNow(), hm = tn.getHours() * 60 + tn.getMinutes(), t0 = q.index && q.index.t00; if (!only && ok && t0 && t0.src === 'cnyes' && t0.date && t0.date < tlKey().slice(3) && LIVE.stuck >= 3 && hm > 560 && hm < 810) { OFFDAY = `${tlKey().slice(3, 7)}-${tlKey().slice(7, 9)}-${tlKey().slice(9)}`; renderLive(); }
     if (ok) { if (!only) LIVE.bk = Date.now(); if (!$('#tab-live').hidden || !$('#tab-today').hidden) patchLive(); patchPool(); renderHeader(); if (A.chart) A.chart.onQuote(); }
   }
   // 開盤中，報價超過 3 分鐘沒動就講出來（冷門股沒成交時很正常，但要看得出來是舊的）
-  function ageText(x, code) { if (!x || !x.time || !x.date || marketPhase() !== 'open' || code === 'FUT') return ''; const t = tpeNow(); if (x.date !== tlKey().slice(3)) return '還沒有今天的報價'; const [h, m, s] = x.time.split(':').map(Number); const d = t.getHours() * 3600 + t.getMinutes() * 60 + t.getSeconds() - (h * 3600 + m * 60 + (s || 0)); if (h * 60 + m >= 810 || d < 180) return ''; return d < 3600 ? `${Math.floor(d / 60)} 分鐘前的報價` : `${h}:${pad2(m)} 之後沒成交`; }
+  function ageText(x, code) { if (!x || !x.time || !x.date || marketPhase() !== 'open' || code === 'FUT' || /^US:/.test(code || '')) return ''; const t = tpeNow(); if (x.date !== tlKey().slice(3)) return '還沒有今天的報價'; const [h, m, s] = x.time.split(':').map(Number); const d = t.getHours() * 3600 + t.getMinutes() * 60 + t.getSeconds() - (h * 3600 + m * 60 + (s || 0)); if (h * 60 + m >= 810 || d < 180) return ''; return d < 3600 ? `${Math.floor(d / 60)} 分鐘前的報價` : `${h}:${pad2(m)} 之後沒成交`; }
   function futNear() { const d = FUT.data; if (!d) return null; const z = d[futShow()] || {}; const f = z.near; return f ? Object.assign({ src: z.src }, f, { chg_pct: f.pct }) : null; }
   document.addEventListener('click', e => { if (e.target.closest('a,summary,input,[data-five],[data-fk],[data-go],#chart')) return; const k = e.target.closest('[data-k]'); if (k && A.chart) A.chart.open(k.dataset.k); });
   async function getJSON(url) { const r = await fetch(url + (url.includes('?') ? '&' : '?') + 't=' + Math.floor(Date.now() / 300000)); if (!r.ok) throw new Error(r.status); return r.json(); }
-  Object.assign(A, { $, esc, fmt, fmtP, pct, sgn, cls, md, ymd8, fmtD8, D, LIVE, CT, MY, SESS, tpeNow, marketPhase, j1Rows, getJSON, tick, toTick, tks, limits, klIndex, uniLoad, uni, uniName, ageText, futNear, futShow, futSession, cnyesBars, tlKey, REF: () => REF, cnFill: c => cnFill(c), liveQ, livePoll, loadServerTicks, myToggle, fiveHTML, tlDayLabel, contribLoad, standalone: () => standalone() });
+  Object.assign(A, { usQ, usPoll, ny, US, $, esc, fmt, fmtP, pct, sgn, cls, md, ymd8, fmtD8, D, LIVE, CT, MY, SESS, tpeNow, marketPhase, j1Rows, getJSON, tick, toTick, tks, limits, klIndex, uniLoad, uni, uniName, ageText, futNear, futShow, futSession, cnyesBars, tlKey, REF: () => REF, cnFill: c => cnFill(c), liveQ, livePoll, loadServerTicks, myToggle, fiveHTML, tlDayLabel, contribLoad, standalone: () => standalone() });
 
   // ---------- 分頁 ----------
   const TABS = ['today', 'live', 'market', 'pool', 'more', 'history', 'lab'];
