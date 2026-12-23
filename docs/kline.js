@@ -382,7 +382,7 @@
   function tlData(s) {
     const code = K.code, x = qOf(code), fut = isFut(code), which = fut ? A.futShow() : null, key = fut ? (which === 'night' ? 'FUTN' : 'FUT') : code;
     const S = A.SESS[fut ? (which === 'night' ? 'futnight' : 'futday') : 'stock'];
-    const ticks = (LIVE.ticks[key] || []).filter(t => isFinite(t[1]) && t[1] > 0 && (fut || t[0] <= '13:30:59'));
+    const ticks = A.tks(key).filter(t => fut || t[0] <= '13:30:59');
     const all = s.daily, last = all[all.length - 1] || null; const tkDay = LIVE.td[key] || null;
     // 分時是哪一天：以分時資料的日期為準；昨收＝那一天「前一根」日K（或證交所給的當日參考價，除權息日才會對）
     const day = fut ? ymd8((which === 'night' ? LIVE.tlNightDate : null) || (x && x.date) || '') : (tkDay && ticks.length && tkDay !== A.tlKey().slice(3)) ? ymd8(tkDay) : (x && x.date ? ymd8(x.date) : (ticks.length && tkDay ? ymd8(tkDay) : last ? last[0] : ''));
@@ -507,7 +507,7 @@
   }
   function colChart(V) { const W = 340, H = 96, mx = Math.max(...V.map(a => a.v), 0), mn = Math.min(...V.map(a => a.v), 0), w = W / V.length, y = v => 14 + (mx - v) / (mx - mn || 1) * (H - 30); return `<svg class="chipsvg" viewBox="0 0 ${W} ${H}">${V.map((a, i) => `<rect x="${(i * w + w * .16).toFixed(1)}" y="${Math.min(y(a.v), y(0)).toFixed(1)}" width="${(w * .68).toFixed(1)}" height="${Math.max(1, Math.abs(y(a.v) - y(0))).toFixed(1)}" fill="var(${a.c})" opacity=".8"/>${a.l ? `<text x="${((i + .5) * w).toFixed(1)}" y="${(Math.min(y(a.v), y(0)) - 3).toFixed(1)}" text-anchor="middle" class="ct">${a.l}</text>` : ''}<text x="${((i + .5) * w).toFixed(1)}" y="${H - 3}" text-anchor="middle" class="ct m">${a.t}</text>`).join('')}</svg>`; }
   function dealPanel(el, s) {
-    const x = qOf(K.code); const T = (LIVE.ticks[K.code] || []).filter(t => t[0] <= '13:30:59'), m = [...tickProfile(T).entries()].sort((a, b) => b[0] - a[0]); const tot = m.reduce((a, b) => a + b[1], 0), mx = Math.max(1, ...m.map(b => b[1])); const prev = x && x.prev; const poc = m.find(b => b[1] === mx); const show = m.length > 40 ? (() => { const g = Math.ceil(m.length / 40), o = []; for (let i = 0; i < m.length; i += g) { const c = m.slice(i, i + g); o.push([c[0][0], c.reduce((a, b) => a + b[1], 0), c[c.length - 1][0]]); } return o; })() : m; const mx2 = Math.max(1, ...show.map(b => b[1]));
+    const x = qOf(K.code); const T = A.tks(K.code).filter(t => t[0] <= '13:30:59'), m = [...tickProfile(T).entries()].sort((a, b) => b[0] - a[0]); const tot = m.reduce((a, b) => a + b[1], 0), mx = Math.max(1, ...m.map(b => b[1])); const prev = x && x.prev; const poc = m.find(b => b[1] === mx); const show = m.length > 40 ? (() => { const g = Math.ceil(m.length / 40), o = []; for (let i = 0; i < m.length; i += g) { const c = m.slice(i, i + g); o.push([c[0][0], c.reduce((a, b) => a + b[1], 0), c[c.length - 1][0]]); } return o; })() : m; const mx2 = Math.max(1, ...show.map(b => b[1]));
     el.innerHTML = `${x ? A.fiveHTML(x) : ''}<h3>${esc(A.tlDayLabel(K.code))}分價表</h3>${m.length ? `<p class="line">成交最多在 <b>${fmtP(poc[0])}</b>，占 ${(poc[1] / tot * 100).toFixed(0)}%</p><div class="pv">${show.map(([p, v, p2]) => `<div><b class="${prev ? cls(p - prev) : ''}">${fmtP(p)}${p2 && p2 !== p ? `～${fmtP(p2)}` : ''}</b><i><u style="width:${(v / mx2 * 100).toFixed(1)}%"></u></i><span>${fmt(v, 0)} 張</span></div>`).join('')}</div><p class="note">用每分鐘（app 開著時約每 5 秒）的成交價與量差累計，和券商逐筆統計會有小差異。</p>` : '<p class="empty">還沒有今天的成交明細，切到「分時」或等開盤後再看。</p>'}`;
   }
 

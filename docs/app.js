@@ -400,7 +400,7 @@
     const css = getComputedStyle(document.documentElement), col = v => css.getPropertyValue(v).trim();
     const isFut = code === 'FUT' || code === 'FUTN';
     const item = isFut ? (FUT.data && FUT.data[code === 'FUT' ? 'day' : 'night'] && FUT.data[code === 'FUT' ? 'day' : 'night'].near) : code === 'TSE01' ? (D.quotes.index || {}).t00 : code === 'OTC01' ? (D.quotes.index || {}).o00 : (D.quotes.items || []).find(i => i.code === code);
-    const ticks = (LIVE.ticks[code] || []).filter(t => isFinite(t[1]) && t[1] > 0); // 伺服器舊版在漲停（賣方五檔 '-'）時存過 null 的分時，畫圖時略過
+    const ticks = tks(code).slice(); // 伺服器舊版在漲停（賣方五檔 '-'）時存過 null 的分時，畫圖時略過
     if (!ticks.length && item && item.last != null && item.time) ticks.push([item.time, item.last]);
     let prev = item && (isFut ? item.ref : item.prev); const noRef = !prev; if (!prev) { if (!ticks.length) return; prev = isFut && item && item.open ? item.open : ticks[0][1]; } // 沒有參考價（例如鉅亨備援）時以開盤價當基準，不留白
     const padL = 4, padR = 44, padT = 8, padB = 16, pw = W - padL - padR, ph = H - padT - padB;
@@ -427,7 +427,7 @@
   // 列表裡的小走勢圖：只畫線與昨收
   function drawSpark(cv, code) {
     const W = cv.clientWidth, H = cv.clientHeight; if (!W || !H) return; const dpr = Math.min(window.devicePixelRatio || 1, 3); cv.width = W * dpr; cv.height = H * dpr; const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const fut = code === 'FUT' || code === 'FUTN', q = D.quotes || {}, x = fut ? futNear() : code === 'TSE01' ? (q.index || {}).t00 : code === 'OTC01' ? (q.index || {}).o00 : (q.items || []).find(i => i.code === code); const T = (LIVE.ticks[code] || []).filter(t => t[1] > 0), prev = x && (fut ? x.ref : x.prev) || (T[0] || [])[1]; if (!prev) return;
+    const fut = code === 'FUT' || code === 'FUTN', q = D.quotes || {}, x = fut ? futNear() : code === 'TSE01' ? (q.index || {}).t00 : code === 'OTC01' ? (q.index || {}).o00 : (q.items || []).find(i => i.code === code); const T = tks(code), prev = x && (fut ? x.ref : x.prev) || (T[0] || [])[1]; if (!prev) return;
     const S = SESS[code === 'FUT' ? 'futday' : code === 'FUTN' ? 'futnight' : 'stock'], sec = t => { const [h, m] = t.split(':').map(Number); let v = h * 3600 + m * 60; if (S.wrap && v < 43200) v += 86400; return v; }; let lo = prev, hi = prev; T.forEach(t => { lo = Math.min(lo, t[1]); hi = Math.max(hi, t[1]); }); const p = (hi - lo) * .08 || prev * .002; lo -= p; hi += p;
     const X = t => Math.min(1, Math.max(0, (sec(t) - S.tmin) / (S.tmax - S.tmin))) * (W - 2) + 1, Y = v => 2 + (hi - v) / (hi - lo) * (H - 4), css = getComputedStyle(document.documentElement), col = v => css.getPropertyValue(v).trim(); c.strokeStyle = col('--line2'); c.setLineDash([2, 2]); c.beginPath(); c.moveTo(0, Y(prev)); c.lineTo(W, Y(prev)); c.stroke(); c.setLineDash([]); if (T.length < 2) return;
     const P = new Path2D(); T.forEach((t, i) => i ? P.lineTo(X(t[0]), Y(t[1])) : P.moveTo(X(t[0]), Y(t[1]))); c.lineWidth = 1.4; c.lineJoin = 'round'; [[0, Y(prev), '--up'], [Y(prev), H - Y(prev), '--down']].forEach(([a, h, k]) => { c.save(); c.beginPath(); c.rect(0, a, W, h); c.clip(); c.strokeStyle = col(k); c.stroke(P); c.restore(); });
@@ -439,7 +439,7 @@
   function tlExpected() { const t = tpeNow(); const hm = t.getHours() * 60 + t.getMinutes(); return tlWantDay() !== 'last' && hm < 13 * 60 + 30 ? Math.max(0, hm - 9 * 60) : 270; }
   function cnFill(code, force) {
     if (!code || code === 'FUT' || code === 'FUTN') return;
-    const have = (LIVE.ticks[code] || []).length, exp = tlExpected();
+    const have = new Set((LIVE.ticks[code] || []).filter(t => t[3] !== 1).map(t => t[0].slice(0, 5))).size, exp = tlExpected();
     if (exp < 5 || (!force && have >= exp * 0.8)) return;
     const tn = tpeNow(); const open = tlWantDay() !== 'last' && tn.getHours() * 60 + tn.getMinutes() < 13 * 60 + 35;
     if (Date.now() - (CN.at[code] || 0) < (open ? (A.chart && A.chart.isOpen() && A.chart.K.code === code ? 55000 : 120000) : 600000) || CN.busy.has(code) || CN.q.includes(code)) return;
@@ -462,7 +462,7 @@
     const ds = x => new Date(x.t * 1000 + 8 * 3600000).toISOString();
     const date = ds(rows[rows.length - 1]).slice(0, 10).replace(/-/g, '');
     let cum = 0; const ticks = [];
-    rows.forEach(x => { const iso = ds(x); if (iso.slice(0, 10).replace(/-/g, '') !== date) return; const hm = iso.slice(11, 16); if (hm < '09:00' || hm > '13:33') return; cum += x.v || 0; ticks.push([hm + ':00', x.c, idx ? null : cum]); });
+    rows.forEach(x => { const iso = ds(x); if (iso.slice(0, 10).replace(/-/g, '') !== date) return; const hm = iso.slice(11, 16); if (hm < '09:00' || hm > '13:33') return; cum += x.v || 0; ticks.push([hm + ':00', x.c, idx ? null : cum, 2]); });
     return ticks.length ? { date, ticks } : null;
   }
   function cnMerge(code, r) {
@@ -470,10 +470,10 @@
     if (want !== 'last' && r.date !== want) return;            // 今天的走勢只收今天的
     if (!tkOpen(code, r.date)) return;
     // 鉅亨每分鐘一筆、時間是那一分鐘的開始；跟伺服器的成交時間（含秒）混在一起時，同一分鐘只留一筆
-    const m = new Map(); r.ticks.forEach(t => m.set(t[0].slice(0, 5), t)); (LIVE.ticks[code] || []).forEach(t => { const k = t[0].slice(0, 5); if (!m.has(k)) m.set(k, t); });
-    const n0 = (LIVE.ticks[code] || []).length;
+    const m = new Map(); r.ticks.forEach(t => m.set(t[0].slice(0, 5), t)); const end = r.ticks[r.ticks.length - 1][0]; (LIVE.ticks[code] || []).forEach(t => { const k = t[0].slice(0, 5); if (!m.has(k) && !(t[3] === 1 && t[0] <= end)) m.set(k, t); });
+    const n0 = JSON.stringify(LIVE.ticks[code] || []);
     LIVE.ticks[code] = [...m.values()].sort((a, b) => a[0] < b[0] ? -1 : 1); if (code === 'TSE01') heroDraw();
-    if (LIVE.ticks[code].length === n0) return;
+    if (JSON.stringify(LIVE.ticks[code]) === n0) return;
     tlSaved = 0; saveTicks();
     document.querySelectorAll(`canvas.tl[data-tl="${code}"]`).forEach(cv => { drawTL(cv); const cap = cv.nextElementSibling; if (cap && cap.classList.contains('tlcap')) cap.textContent = `${tlDayLabel(code)}分時走勢（${LIVE.ticks[code].length} 筆）`; });
     if (A.chart) A.chart.onTicks(code);
@@ -588,9 +588,29 @@
   LIVE.td = {};
   function tkOpen(code, date) { if (!date) return false; const c = LIVE.td[code]; if (c && date < c) return false; if (c !== date) { LIVE.ticks[code] = []; LIVE.td[code] = date; } return true; }
   function tkPurge() { const w = tlWantDay(); LIVE.tkWant = w; Object.keys(LIVE.ticks).forEach(c => { if (c === 'FUTN') return; if (!LIVE.td[c] || (w !== 'last' && LIVE.td[c] !== w)) { delete LIVE.ticks[c]; delete LIVE.td[c]; } }); }
-  function loadTicks() { try { Object.keys(localStorage).forEach(k => { if (/^tl-/.test(k)) localStorage.removeItem(k); }); const o = JSON.parse(localStorage.getItem('ticks2') || 'null'); if (o) { LIVE.ticks = o.t || {}; LIVE.td = o.d || {}; } const nd = localStorage.getItem('futn-d'); if (nd) LIVE.tlNightDate = nd; else delete LIVE.ticks.FUTN; } catch (e) {} tkPurge(); }
+  function loadTicks() { try { Object.keys(localStorage).forEach(k => { if (/^tl-/.test(k) || k === 'ticks2') localStorage.removeItem(k); }); const o = JSON.parse(localStorage.getItem('ticks3') || 'null'); if (o) { LIVE.ticks = o.t || {}; LIVE.td = o.d || {}; } const nd = localStorage.getItem('futn-d'); if (nd) LIVE.tlNightDate = nd; else delete LIVE.ticks.FUTN; } catch (e) {} tkPurge(); }
+  // 畫圖、分價量一律從這裡拿走勢，不直接讀 LIVE.ticks。每筆＝[時間, 價, 累計量, 來源]，來源 1＝伺服器用買賣價估的、2＝鉅亨 1 分 K、沒有＝證交所成交
+  // 12/23 的錯：13:25 起收盤集合競價沒有成交，買一賣一是失真的試撮掛單，伺服器取中間價存進來，圖上就衝出當天根本沒有的價位
+  // 所以：估的在 13:25 之後、還沒開盤成交前都不收；超出當天最高最低的不收；其餘估價貼回上一筆成交價
+  // 累計量：鉅亨和證交所各算各的增量，不能直接混著相減（以前會一段空白、一段暴衝，均價也跟著歪）
+  function tks(code, bare) {
+    const raw = (LIVE.ticks[code] || []).filter(t => isFinite(t[1]) && t[1] > 0); if (code === 'FUT' || code === 'FUTN' || code === 'TSE01' || code === 'OTC01') return raw;
+    const x = ((D.quotes || {}).items || []).find(i => i.code === code), d8 = v => String(v || '').replace(/-/g, ''), same = x && x.date && d8(x.date) === LIVE.td[code], hi = same ? x.high : null, lo = same ? x.low : null;
+    const out = []; let cum = 0, m0 = null, cn0 = 0, cnS = 0, p = null;
+    raw.forEach(t => {
+      const est = t[3] === 1, cn = t[3] === 2; if (t[0] < '09:00' || (est && (t[0] >= '13:25' || !t[2]))) return;
+      if (hi && lo && (t[1] > hi + 1e-6 || t[1] < lo - 1e-6) && (est || (x.time || '') >= t[0])) return;
+      let v = t[1]; if (est) v = p != null && Math.abs(p - v) <= tick(v, code) + 1e-6 ? p : toTick(v, code); p = v;
+      if (cn) { const a = Math.max(0, (t[2] || 0) - cn0); cn0 = Math.max(cn0, t[2] || 0); cum += a; cnS += a; }
+      else if (t[2] != null) { cum += m0 == null ? (t[0] < '09:02' ? Math.max(0, t[2] - cum) : 0) : Math.max(0, t[2] - m0 - cnS); m0 = Math.max(m0 || 0, t[2]); cnS = 0; }
+      out.push([t[0], v, cum]);
+    });
+    // 收盤那一筆用正式收盤價
+    if (!bare && same && !x.est && x.last > 0 && (x.time || '') >= '13:30' && out.length) { const L = out[out.length - 1]; const a = m0 != null && x.vol ? Math.max(0, x.vol - m0 - cnS) : 0; if (L[0] < '13:30') out.push(['13:30:00', x.last, cum + a]); else L[1] = x.last; }
+    return out;
+  }
   let tlSaved = 0;
-  function saveTicks() { const now = Date.now(); if (now - tlSaved < 15000) return; tlSaved = now; try { localStorage.setItem('ticks2', JSON.stringify({ d: LIVE.td, t: LIVE.ticks })); } catch (e) { try { localStorage.removeItem('ticks2'); } catch (e2) {} } }
+  function saveTicks() { const now = Date.now(); if (now - tlSaved < 15000) return; tlSaved = now; try { localStorage.setItem('ticks3', JSON.stringify({ d: LIVE.td, t: LIVE.ticks })); } catch (e) { try { localStorage.removeItem('ticks3'); } catch (e2) {} } }
   let liveLast = 0;
   async function livePoll(force) {
     if (document.visibilityState !== 'visible' || (LIVE.busy && Date.now() - LIVE.busyAt < 12000)) return; // 超過 12 秒還沒回就當它斷了，重新來
@@ -949,8 +969,9 @@
   const LT = {};
   function fixQuote(it) {
     if (!it || !it.code || it._fx) return it; it._fx = 1; const k = it.code + it.date; if (!it.est) { if (it.last != null) LT[k] = it.last; return it; }
-    const b = it.bid && it.bid[0], a = it.ask && it.ask[0]; let v = LT[k]; const T = LIVE.ticks[it.code]; if (v == null && T && T.length && LIVE.td[it.code] === it.date) v = T[T.length - 1][1];
-    if (v == null) { if (!it.vol) { it.last = b || a ? toTick(b && a ? (a + b) / 2 : b || a, it.code) : null; } else { it.last = b && a ? (Math.abs(b - it.prev) < Math.abs(a - it.prev) ? b : a) : b || a || it.last; cnFill(it.code, true); } } else { it.last = v; it.est = false; if (a && v > a) { it.last = a; it.est = true; } if (b && v < b) { it.last = b; it.est = true; } }
+    const b = it.bid && it.bid[0], a = it.ask && it.ask[0]; let v = LT[k]; const T = tks(it.code, true), au = (it.time || '') >= '13:25'; if (v == null && T.length && LIVE.td[it.code] === it.date) v = T[T.length - 1][1];
+    if (v == null) { if (!it.vol) { it.last = b || a ? toTick(b && a ? (a + b) / 2 : b || a, it.code) : null; } else { it.last = b && a ? (Math.abs(b - it.prev) < Math.abs(a - it.prev) ? b : a) : b || a || it.last; cnFill(it.code, true); } } else { it.last = v; it.est = false; if (!au && a && v > a) { it.last = a; it.est = true; } if (!au && b && v < b) { it.last = b; it.est = true; } }
+    if (it.vol && it.high && it.low && it.last != null) it.last = Math.min(it.high, Math.max(it.low, it.last));
     if (it.last != null && it.prev) { it.chg = +(it.last - it.prev).toFixed(2); it.pct = +((it.last / it.prev - 1) * 100).toFixed(2); } return it;
   }
   async function pull(codes, un) { const o = c => { const x = uni(c) && uni(c).ex || (un[c] || {}).ex; return (x === 'otc') !== LIVE.flip.has(c); }; const parts = []; for (let i = 0; i < codes.length; i += 120) parts.push(codes.slice(i, i + 120)); const R = await Promise.all(parts.map(async p => { const otc = p.filter(o); const r = await fetch(`${LIVE.url}/q?codes=${p.join(',')}${otc.length ? '&otc=' + otc.join(',') : ''}`, { cache: 'no-store' }); if (!r.ok) throw new Error(r.status); const j = await r.json(); if (!j.items) throw new Error('bad'); return j.items; })); return R.flat(); }
@@ -968,7 +989,7 @@
   function futNear() { const d = FUT.data; if (!d) return null; const z = d[futShow()] || {}; const f = z.near; return f ? Object.assign({ src: z.src }, f, { chg_pct: f.pct }) : null; }
   document.addEventListener('click', e => { if (e.target.closest('a,summary,input,[data-five],[data-fk],[data-go],#chart')) return; const k = e.target.closest('[data-k]'); if (k && A.chart) A.chart.open(k.dataset.k); });
   async function getJSON(url) { const r = await fetch(url + (url.includes('?') ? '&' : '?') + 't=' + Math.floor(Date.now() / 300000)); if (!r.ok) throw new Error(r.status); return r.json(); }
-  Object.assign(A, { $, esc, fmt, fmtP, pct, sgn, cls, md, ymd8, fmtD8, D, LIVE, CT, MY, SESS, tpeNow, marketPhase, j1Rows, getJSON, tick, toTick, limits, klIndex, uniLoad, uni, uniName, ageText, futNear, futShow, futSession, cnyesBars, tlKey, REF: () => REF, cnFill: c => cnFill(c), liveQ, livePoll, loadServerTicks, myToggle, fiveHTML, tlDayLabel, contribLoad, standalone: () => standalone() });
+  Object.assign(A, { $, esc, fmt, fmtP, pct, sgn, cls, md, ymd8, fmtD8, D, LIVE, CT, MY, SESS, tpeNow, marketPhase, j1Rows, getJSON, tick, toTick, tks, limits, klIndex, uniLoad, uni, uniName, ageText, futNear, futShow, futSession, cnyesBars, tlKey, REF: () => REF, cnFill: c => cnFill(c), liveQ, livePoll, loadServerTicks, myToggle, fiveHTML, tlDayLabel, contribLoad, standalone: () => standalone() });
 
   // ---------- 分頁 ----------
   const TABS = ['today', 'live', 'market', 'pool', 'more', 'history', 'lab'];

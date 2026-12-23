@@ -435,7 +435,7 @@ export default {
     const now = tpe(); const stamp = `${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')}:00`; // 這一分鐘的分時時間戳（每分鐘一筆）
     items.forEach(it => {
       if (!it.code || !isFinite(it.last) || it.last <= 0 || it.date !== d) return;
-      if (it.est && stamp > '13:30:00') return; // 收盤後不再用買賣價估分時（否則 13:30 的收盤成交會被更晚的估價蓋住）   // 證交所常回 z='-'（est＝用買賣價估），仍要記一筆，否則熱門股的分時會缺一大半（10/28 台積電只有 27 筆）
+      if (it.est && (stamp >= '13:25:00' || !it.vol)) return; // 13:25 起收盤集合競價沒有成交，買賣價是失真的試撮掛單，不能拿來估（12/23 凱基金）。 // 收盤後不再用買賣價估分時（否則 13:30 的收盤成交會被更晚的估價蓋住）   // 證交所常回 z='-'（est＝用買賣價估），仍要記一筆，否則熱門股的分時會缺一大半（10/28 台積電只有 27 筆）
       const arr = cur[it.code] = cur[it.code] || [];
       const t = it.est ? stamp : (it.time || stamp);
       const L = arr[arr.length - 1];
