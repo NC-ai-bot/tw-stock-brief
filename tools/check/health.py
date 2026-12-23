@@ -17,6 +17,10 @@ else:
     for ex in ('tse', 'otc'):
         for c, n in (('c', '收盤'), ('f', '法人'), ('mb', '融資券')):
             if sum(1 for r in rows if r['ex'] == ex and r.get(c)) <= 100: bad.append(f'{P} {ex} 缺{n}')
+try:
+    fd = J('flags.json')['date']
+    if fd < (prev - dt.timedelta(days=4)).strftime('%Y%m%d'): bad.append(f'處置、注意、除權息公告停在 {fd}')
+except Exception as e: bad.append(f'flags.json 讀不到：{e}')
 def gh(*a):
     r = subprocess.run(['gh', *a], capture_output=True, text=True, cwd=R); return json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else None
 p = gh('run', 'list', '--workflow=pages.yml', '-L', '10', '--json', 'headSha,status,conclusion,createdAt')

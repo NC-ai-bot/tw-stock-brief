@@ -9,7 +9,8 @@ while :; do
   if [ $first = 1 ] || [ $hm -ge 1405 ]; then
     python3 tools/mkt_day.py --fix 3 $([ $first = 1 ] && echo --all)
     [ $first = 1 ] && { timeout 400 python3 tools/us_day.py --wait || true; }   # 美股四大指數日K；抓不到就下次再補
-    git add mkt docs/data/holidays.json docs/data/us
+    timeout 300 python3 tools/flags.py || true   # 除權息、處置股、注意股
+    git add mkt docs/data/holidays.json docs/data/us docs/data/flags.json
     if ! git diff --cached --quiet; then
       git commit -qm "全市場資料 $(TZ=Asia/Taipei date '+%m/%d %H:%M')"; ok=0
       for i in 1 2 3 4 5; do git pull -q --rebase origin $BR && git push -q origin HEAD:$BR && ok=1 && break; sleep $((i*6)); done

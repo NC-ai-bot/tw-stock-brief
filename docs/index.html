@@ -15,7 +15,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap">
-<link rel="stylesheet" href="style.css?v=61">
+<link rel="stylesheet" href="style.css?v=62">
 <script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 </head>
 <body>
@@ -57,8 +57,9 @@
 </section>
 
 <section id="chart" hidden role="dialog" aria-modal="true" aria-labelledby="ctitle">
-  <div class="cbar"><button type="button" id="cclose" aria-label="返回"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><h1 id="ctitle">K 線</h1><span id="ccode"></span><button type="button" class="iconbtn" data-find="1" aria-label="找別檔"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg></button><button type="button" id="cstar" aria-pressed="false">☆ 自選</button></div>
+  <div class="cbar"><button type="button" id="cclose" aria-label="返回"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><h1 id="ctitle">K 線</h1><span id="ccode"></span><button type="button" class="iconbtn" data-find="1" aria-label="找別檔"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg></button><button type="button" id="ccmp">比較</button><button type="button" id="cstar" aria-pressed="false">☆ 自選</button></div>
   <div class="cq"><div id="cprice"></div><div id="csub"></div></div>
+  <div id="cflag" hidden></div>
   <div id="cstat"></div>
   <div id="cper" class="hs"><button type="button" data-period="T" aria-pressed="false">分時</button><button type="button" data-period="D" aria-pressed="false">日</button><button type="button" data-period="W" aria-pressed="false">週</button><button type="button" data-period="M" aria-pressed="false">月</button><button type="button" data-period="Q" aria-pressed="false">季</button><button type="button" data-period="Y" aria-pressed="false">年</button><button type="button" data-period="A" aria-pressed="false">還原日</button><button type="button" data-period="X" aria-pressed="false">四格</button><button type="button" data-period="1" aria-pressed="false">1分</button><button type="button" data-period="5" aria-pressed="false">5分</button><button type="button" data-period="15" aria-pressed="false">15分</button><button type="button" data-period="30" aria-pressed="false">30分</button><button type="button" data-period="60" aria-pressed="false">60分</button></div>
   <div class="cwrap" id="cwrap"><canvas id="ccanvas"></canvas><div id="cread" hidden></div></div>
@@ -70,6 +71,16 @@
   <div id="cbody"></div>
 </section>
 
+<section id="cmp" hidden role="dialog" aria-modal="true" aria-label="強弱比較">
+  <div class="cbar"><button type="button" id="cmpx" aria-label="返回"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><h1>強弱比較</h1></div>
+  <p id="cmpsay"></p>
+  <div id="cmpr" class="hs"></div>
+  <div class="cwrap"><canvas id="cmpc"></canvas></div>
+  <div id="cmpl"></div>
+  <div id="cmpadd"><input id="cmpq" type="search" placeholder="加一檔：代號或名稱" autocomplete="off" aria-label="加一檔來比較"><div id="cmps" class="hs chips"></div></div>
+  <p class="note" id="cmpn"></p>
+</section>
+
 <div id="install" class="installtip" hidden>
   <b>加到主畫面就是 app</b>
   <span id="installhow"></span>
@@ -78,8 +89,9 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
-<script src="app.js?v=61" defer></script>
-<script src="kline.js?v=61" defer></script>
-<script src="market.js?v=61" defer></script>
+<script src="app.js?v=62" defer></script>
+<script src="kline.js?v=62" defer></script>
+<script src="market.js?v=62" defer></script>
+<script src="compare.js?v=62" defer></script>
 </body>
 </html>
