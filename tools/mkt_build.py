@@ -1,5 +1,5 @@
 """部署時把 mkt/*.csv.gz 整理成 app 用的 docs/data/x/（不進版本庫，由 pages.yml 產生）：
-  uni.json    全市場清單（代號、名稱、市場、產業、市值）→ 搜尋
+  uni.json    全市場清單（代號、名稱、市場 0 上市／1 上櫃／2 興櫃、產業、市值）→ 搜尋
   s/CODE.json 每檔日K（未還原）＋除權息係數＋籌碼＋基本評價
   screen.json 選股條件用的指標表（還原價計算）
   market.json 市場寬度、產業表現、法人買賣超排行
@@ -20,9 +20,18 @@ S = {}
 for k, f in enumerate(files):
     with gzip.open(f, 'rt', encoding='utf-8', newline='') as fh:
         for r in csv.DictReader(fh): S.setdefault(r['code'], []).append((k, r))
+# 後來才納入的股票（興櫃、REITs、ETN）的歷史另外放一個檔，不去改每一天的舊檔；同一天每日檔有的以每日檔為準
+if os.path.exists(os.path.join(M, 'extra_hist.csv.gz')):
+    kx = {d: k for k, d in enumerate(iso)}; have = {(c, k) for c, v in S.items() for k, _ in v}
+    with gzip.open(os.path.join(M, 'extra_hist.csv.gz'), 'rt', encoding='utf-8', newline='') as fh:
+        for r in csv.DictReader(fh):
+            k = kx.get(r['date'])
+            if k is not None and (r['code'], k) not in have: S.setdefault(r['code'], []).append((k, r))
+    for v in S.values(): v.sort(key=lambda x: x[0])
 per, ind, evs = J('per.json').get('data', {}), J('industry.json').get('data', {}), J('events.json')
 LAST = len(ds) - 1
-isetf = lambda c: c.startswith('00')
+isetf = lambda c: c.startswith('0')                        # ETF、REITs、ETN：不算進市場寬度和產業
+kind = lambda c: 'REITs' if c.startswith('01') else 'ETN' if c.startswith('02') else 'ETF'
 sma = lambda a, n, i: sum(a[i - n + 1:i + 1]) / n if i >= n - 1 else None
 def streak(a):
     """連買(+)／連賣(−)天數"""
@@ -43,20 +52,23 @@ for c, rows in S.items():
         cl = fl(r['c'])
         if cl is not None: 
             f = (evs.get(c) or {}).get(iso[k])
-            if f is None and cl0:                               # 清單沒有的（面額變更、分割）：用「收盤 − 漲跌」反推參考價；再不行看開盤跳空有沒有超過漲跌幅
+            if f is None and cl0 and ex != 'esb':                               # 清單沒有的（面額變更、分割）：用「收盤 − 漲跌」反推參考價；再不行看開盤跳空有沒有超過漲跌幅
                 cg = fl(r['chg']); g = (cl - cg) / cl0 if cg is not None else None; q = (fl(r['o']) or cl) / cl0
                 if g and abs(g - 1) > .02: f = g
                 elif (q < 0.6 or q > 1.7) and len(bars) > 5: f = q
             if f and abs(f - 1) > 1e-4 and bars: fac.append([iso[k], round(f, 6)])
             bars.append([iso[k], fl(r['o']) or cl, fl(r['h']) or cl, fl(r['l']) or cl, cl, fl(r['v']) or 0]); bars[-1].append(k); cl0 = cl
         if r.get('f') not in ('', None) or r.get('mb') not in ('', None): chips.append([iso[k]] + [it(fl(r.get(x))) for x in 'f t d mb sb'.split()])
-    if not bars: continue
+    if not bars:                                               # 這段時間都沒成交（冷門興櫃、ETN）：照樣找得到，歷史由 app 另外補
+        g = kind(c) if isetf(c) else ind.get(c, '其他'); uni.append([c, name, {'tse': 0, 'otc': 1, 'esb': 2}.get(ex, 0), g, None, None]); dump(f's/{c}.json', dict(code=c, name=name, ex=ex, ind=g, sh=None, fh=None, cap=None, pe=None, pb=None, dy=None, fac=[], bars=[], chips=[])); continue
     sh = next((fl(r['sh']) for _, r in reversed(rows) if r.get('sh')), None); fh = next((fl(r['fh']) for _, r in reversed(rows) if r.get('fh')), None)
     cap = bars[-1][4] * sh / 1e5 if sh else None                # 億元
-    pe, pb, dy = (per.get(c) or [None] * 3); g = 'ETF' if isetf(c) else ind.get(c, '其他')
+    pe, pb, dy = (per.get(c) or [None] * 3); g = kind(c) if isetf(c) else ind.get(c, '其他')
     amt = fl(rows[-1][1]['amt']) or 0
-    uni.append([c, name, 0 if ex == 'tse' else 1, g, r2(cap, 1), bars[-1][4]])
-    dump(f's/{c}.json', dict(code=c, name=name, ex=ex, ind=g, sh=sh, fh=fh, cap=r2(cap, 1), pe=pe, pb=pb, dy=dy, fac=fac, bars=[[it(x) if j else x for j, x in enumerate(b[:6])] for b in bars], chips=chips[-130:]))
+    uni.append([c, name, {'tse': 0, 'otc': 1, 'esb': 2}.get(ex, 0), g, r2(cap, 1), bars[-1][4]])
+    ref = r2(bars[-1][4] - fl(rows[-1][1]['chg'])) if ex == 'esb' and rows[-1][0] == bars[-1][6] and fl(rows[-1][1].get('chg')) is not None else None   # 興櫃漲跌是跟前日均價比
+    dump(f's/{c}.json', dict(code=c, name=name, ex=ex, ind=g, sh=sh, fh=fh, cap=r2(cap, 1), pe=pe, pb=pb, dy=dy, fac=fac, **({'ref': ref} if ref else {}), bars=[[it(x) if j else x for j, x in enumerate(b[:6])] for b in bars], chips=chips[-130:]))
+    if ex == 'esb': continue                                    # 興櫃只給查詢，不進選股、排行、市場寬度
     # ---- 還原 ----
     B = [b[:] for b in bars]
     for d0, f in fac:

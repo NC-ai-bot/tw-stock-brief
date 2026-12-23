@@ -1,4 +1,4 @@
-"""全市場每日資料（上市＋上櫃，含 ETF，不含權證）：收盤行情、三大法人、融資融券、外資持股。
+"""全市場每日資料（上市＋上櫃＋興櫃，含 ETF、REITs、ETN，不含權證）：收盤行情、三大法人、融資融券、外資持股。
 來源：證交所 rwd 報表、櫃買中心 www 報表。每個交易日一個檔 mkt/YYYYMMDD.csv.gz（約 60 KB），不放在 docs/（app 不直接讀），
 由 tools/mkt_build.py 在部署時整理成 docs/data/x/*.json。
 用法：python3 tools/mkt_day.py [YYYYMMDD ...]   不帶日期＝今天（台北）；已有的欄位不會被空值蓋掉，可重跑。
@@ -9,7 +9,7 @@ import csv, datetime as dt, gzip, io, json, os, re, sys, threading, time, urllib
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mkt')
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36'
 COLS = 'code name ex o h l c chg v amt f t d mb sb sh fh'.split()
-OK = re.compile(r'^(\d{4}|00\d{2,4}[A-Z]?|\d{4}[A-Z]|91\d{4})$')   # 個股、ETF、特別股、存託憑證；排除 6 碼權證
+OK = re.compile(r'^(\d{4}|00\d{2,4}[A-Z]?|\d{4}[A-Z]\d?|91\d{4}|01\d{3}T|02\d{4}|02\d{3}[A-Z])$')   # 個股、ETF、特別股、存託憑證、REITs、ETN；排除 6 碼權證
 
 def get(url, wait):
     for i in range(4):
@@ -95,6 +95,22 @@ def otc_chips(d, R):
             if OK.match(c): R.setdefault(c, {}).update(mb=rnd(num(r[6])), sb=rnd(num(r[14])))
     return n
 
+def esb():
+    """興櫃（ex=esb）：櫃買中心「興櫃股票當日行情表」，一次拿全部。興櫃 15:00 收盤，之後到隔天開盤前拿到的都是同一天的收盤，所以每次排程都抓，寫進它自己標的日期。
+    興櫃是議價，沒有開盤價（o 留空）；c＝最後成交，chg＝最後成交 − 前日均價（官方的算法）；沒成交的只留名稱"""
+    j = get('https://www.tpex.org.tw/www/zh-tw/emerging/latest?response=json', 1.0); t = ((j or {}).get('tables') or [{}])[0]
+    m = re.match(r'(\d+)年(\d+)月(\d+)日\s*(\d+):', str(t.get('date') or ''))
+    if not m or len(t.get('data') or []) < 200: print('esb 沒有資料'); return False
+    d = f'{int(m[1]) + 1911}{int(m[2]):02d}{int(m[3]):02d}'; now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(hours=8)
+    if int(m[4]) < 15 or not any(r.get('ex') == 'tse' for r in read(d).values()): print('esb', d, '還沒收盤或當天沒有行情檔'); return False
+    B = {r['SecuritiesCompanyCode'].strip(): r for r in get('https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_R', 1.0) or []}; R = {}
+    for r in t['data']:
+        c = r[0].strip()
+        if not re.match(r'^\d{4}$', c): continue
+        v, last, pv = num(r[13]) or 0, num(r[10]), num(r[2]); q = R[c] = dict(name=r[1].strip(), ex='esb', sh=rnd((num((B.get(c) or {}).get('IssueShares')) or 0) / 1000) or '')
+        if v and last: q.update(h=rnd(num(r[7]), 2), l=rnd(num(r[8]), 2), c=rnd(last, 2), chg=rnd(last - pv, 2) if pv else '', v=rnd(v / 1000, 3), amt=rnd(v * (num(r[9]) or last) / 1e6, 3))
+    old = read(d); new = any((old.get(c) or {}).get('ex') != 'esb' for c in R); print('esb', d, len(R), save(d, R)); return new
+
 def path(d): return os.path.join(ROOT, d + '.csv.gz')
 def read(d):
     p = path(d)
@@ -177,6 +193,7 @@ def industry(force=False):
         new[c] = v
     n1 = len(new); j = get('https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O', 1)
     for r in j or []: new[r['SecuritiesCompanyCode'].strip()] = IND.get(r['SecuritiesIndustryCode'].strip(), new.get(r['SecuritiesCompanyCode'].strip(), '其他'))
+    for r in get('https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_R', 1) or []: new[r['SecuritiesCompanyCode'].strip()] = IND.get(r['SecuritiesIndustryCode'].strip(), '其他')   # 興櫃
     print('industry', n1, len(new))
     if len(new) > 1500: data.update(new); jsave('industry.json', {'date': today, 'data': data})
 
@@ -212,6 +229,8 @@ def fix(n=3):
             if ex == 'tse' and not has(ex, 'fh'): tse_hold(s, N)
             if N: print(s, ex, save(s, N)); touched = True
         if read(s): k += 1
+    try: touched = esb() or touched
+    except Exception as e: print('esb 失敗', repr(e)[:120])   # 興櫃出錯不影響上市櫃
     return touched
 
 DOCS = os.path.join(ROOT, '..', 'docs', 'data')
@@ -240,6 +259,7 @@ def done():
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a and a[0] == '--fix': ch = fix(int(a[1]) if len(a) > 1 else 3); (per(), events(), industry(), holidays()) if ch or '--all' in a else None; sys.exit()
+    if a and a[0] == '--esb': esb(); sys.exit()
     if a and a[0] == '--done': sys.exit(done())
     if a and a[0] == '--meta': per(); events(); industry('force' in a); sys.exit()
     if a and a[0] == '--back': back(int(a[1]), int(a[3]) if len(a) > 3 else 60)
