@@ -7,7 +7,7 @@ prev = now - dt.timedelta(days=1)
 while not td(prev): prev -= dt.timedelta(days=1)
 T, P = now.strftime('%Y%m%d'), prev.strftime('%Y%m%d'); bad = []; digits = lambda s: ''.join(c for c in str(s or '') if c.isdigit())[:8]
 m = J('meta.json')
-if now.hour * 60 + now.minute >= 480 and m.get('file_date') != T: bad.append(f'晨報還是 {m.get("file_date")}，今天的沒出')
+if now.hour * 60 + now.minute >= 480 and (m.get('file_date') or '') < T: bad.append(f'晨報還是 {m.get("file_date")}，今天的沒出')
 if m.get('file_date') == T and digits(m.get('data_date')) != P: bad.append(f'晨報用的是 {m.get("data_date")} 的收盤，上一個交易日是 {P}')
 if digits(J('j1b_live.json').get('date')) != digits(m.get('data_date')): bad.append('J1b 名單和晨報不同天')
 f = os.path.join(R, 'mkt', P + '.csv.gz')
