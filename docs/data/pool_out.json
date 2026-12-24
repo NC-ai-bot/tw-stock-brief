@@ -1,5 +1,5 @@
 {
- "date": "2026-12-23",
+ "date": "2026-12-24",
  "bull": false,
  "max_new": 1,
  "paused": false,
@@ -18,7 +18,7 @@
     null
    ],
    "stop_now": 349.82,
-   "days": 34,
+   "days": 35,
    "last": 386.5,
    "ret": 19.84,
    "prev_close": 386.5,
@@ -66,7 +66,7 @@
   "stop_rate": 100,
   "win_avg": 1.65,
   "loss_avg": -7.63,
-  "bench": -22.96
+  "bench": -21.02
  },
  "ev": {
   "n": 532,
