@@ -16,7 +16,7 @@ import numpy as np, pandas as pd
 FEE, TAX = 0.001425, 0.003
 C = dict(pool_max=10, day_max=3, cap_atr=0.5, k_atr=3.0, hard=0.10, risk=0.012, w_min=0.05, w_max=0.15, reentry_gap=5, gate_bias=-0.07, gate_look=10, min_w=0.01)
 START, TRACK_START = '2018-01-02', '2026-11-11'
-BT = '回測（2018–2026/11，還原價、扣成本，現行股票池）：年化 55%、最大回撤 −26%；同期 I1 44%／−27%、W4 34%／−27%、0050 24%／−34%。閘門九年只開 52 天、約 10 次急跌，獲利集中在其中三四次。'
+BT = '用當年真實名單重考（成交金額前 200、含已下市，2017–2026/12，扣成本）：年化約 21%、最大回撤 −41.5%、勝率約四成；同期 0050 年化約 21%、最大回撤 −34%。用現在的成分股往回測會得到年化 50% 以上，偏高，不要拿來期待。'
 
 
 def load(docs):
@@ -161,5 +161,32 @@ def run(docs):
     return out
 
 
+def refresh_divs(docs):
+    """除權息係數每晚補到當天（2026/12/25 起）。divs_all.json 原本只有週五更新，平日除息的跌價會被當成跌破出場線。
+    來源：證交所 TWT49U、櫃買 exDailyQ 的除權息參考價（係數＝參考價÷前收，和 export_divs.py 定義相同）；連不到就用 mkt/events.json。只新增缺的事件，不改舊的。"""
+    import datetime as dt
+    p = os.path.join(docs, 'data', 'divs_all.json'); A = json.load(open(p, encoding='utf-8')); data = A['data']; ev = {}
+    q = os.path.join(os.path.dirname(os.path.abspath(docs)), 'mkt', 'events.json')
+    if os.path.exists(q):
+        for c, m in json.load(open(q, encoding='utf-8')).items():
+            for d, f in m.items(): ev[(c, d)] = (f, 0)
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import mkt_day as M
+        e = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))); a = e - dt.timedelta(days=30)
+        for u in (f'https://www.twse.com.tw/rwd/zh/exRight/TWT49U?startDate={a:%Y%m%d}&endDate={e:%Y%m%d}&response=json', f'https://www.tpex.org.tw/www/zh-tw/bulletin/exDailyQ?startDate={a:%Y/%m/%d}&endDate={e:%Y/%m/%d}&response=json'):
+            j = M.get(u, 1); t = j if j and 'data' in j else ((j or {}).get('tables') or [{}])[0]
+            for r in t.get('data', []) or []:
+                b, f = M.num(r[3]), M.num(r[4])
+                if b and f: ev[(r[1].strip(), M.roc(r[0]))] = (round(f / b, 6), round(b - f, 4))
+    except Exception as x: print('除權息：官方網站連不上，先用 mkt/events.json：', x)
+    n = []
+    for (c, d), (f, amt) in sorted(ev.items()):
+        if c in data and 0.02 < f < 0.9999 and all(x[0] != d for x in data[c]): data[c] = sorted(data[c] + [[d, f, amt]]); n.append(f'{c} {d}')
+    if n:
+        A['updated'] = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).strftime('%Y-%m-%d %H:%M'); json.dump(A, open(p, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
+    print('除權息補了', len(n), '筆', '、'.join(n[:12]))
+
+
 if __name__ == '__main__':
+    refresh_divs(sys.argv[1] if len(sys.argv) > 1 else 'docs')
     run(sys.argv[1] if len(sys.argv) > 1 else 'docs')

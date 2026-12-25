@@ -18,7 +18,7 @@
   const WEB = 'https://claude.ai/artifact/WV3mXs9MbnsLWQxFYjcaHQ';
 
   const D = {};
-  const FILES = ['meta', 'market', 'market_analysis', 'pool_out', 'pool', 'history', 'archive', 'i1', 'j1b', 'j1b_live', 'ext', 'quotes', 'changelog', 'flags'];
+  const FILES = ['meta', 'market', 'market_analysis', 'pool_out', 'pool', 'history', 'archive', 'j1b', 'j1b_live', 'quotes', 'changelog', 'flags'];
 
   async function load(force) {
     const res = await Promise.all(FILES.map(async f => {
@@ -581,7 +581,7 @@
     const el = $('#svstat'); if (!el) return;
     try { const r = await fetch(`${LIVE.url}/`, { cache: 'no-store' }); const j = await r.json(); el.textContent = JSON.stringify(j, null, 1); } catch (e) { el.textContent = '連不到伺服器：' + e; }
   }
-  const LGROUPS = [['new', '今天可以買'], ['pool', '持股'], ['exit', '今天賣出'], ['i1new', '測試：I1 新增'], ['i1', '測試：I1 持股'], ['ext', '測試：趨勢延續']];
+  const LGROUPS = [['new', '今天可以買'], ['pool', '持股'], ['exit', '今天賣出']];
   function statLine(q, phase) {
     const fresh = LIVE.bk && Date.now() - LIVE.bk < 60000; if (phase === 'open') {
       if (LIVE.ok) return `<span class="dot on"></span>即時・${esc(LIVE.at || '')}<small>證交所，每 ${LIVE.every / 1000} 秒更新</small>`;
@@ -908,7 +908,7 @@
     if (!D.pool) return; const all = j1Rows().concat(D.pool.positions || []); [['#tab-pool', false], ['#tab-today', true]].forEach(([sel, brief]) => { const el = $(sel); if (!el || el.hidden) return; el.querySelectorAll('.posrow').forEach(old => { const x = all.find(q => q.code === old.dataset.k); if (!x) return; const t = document.createElement('div'); t.innerHTML = posrow(x, brief); if (t.firstElementChild.outerHTML !== old.outerHTML) old.replaceWith(t.firstElementChild); }); });
     const n = $('#tab-pool .pool-note'); if (n) n.textContent = poolNote();
   }
-  function poolNote() { return (D.quotes && D.quotes.market_open && marketPhase() === 'open' ? '盤中損益以即時報價計算（約 5 秒延遲），收盤後改為收盤價。' : '損益以資料日收盤計算。') + '出場線只升不降：在進場價之上時是鎖住獲利的移動停利，之下才是停損；另有虧損逾 10% 的強制停損，都是收盤跌破、隔天開盤賣。J1b 的出場線＝進場後最高收盤 − 3 倍 ATR；舊 W4 持股的出場線是超級趨勢線。'; }
+  function poolNote() { return (D.quotes && D.quotes.market_open && marketPhase() === 'open' ? '盤中損益以即時報價計算（約 5 秒延遲），收盤後改為收盤價。' : '損益以資料日收盤計算。') + '出場線會跟著股價新高往上移（波動突然變大時可能略降）：在進場價之上時是鎖住獲利的移動停利，之下才是停損；另有虧損逾 10% 的強制停損，都是收盤跌破、隔天開盤賣。J1b 的出場線＝進場後最高收盤 − 3 倍 ATR；舊 W4 持股的出場線是超級趨勢線。'; }
   function spark(eq) {
     if (!eq || eq.length < 2) return '';
     const v = eq.map(e => e.eq), lo = Math.min(...v, 1), hi = Math.max(...v, 1);
@@ -944,7 +944,7 @@
   function renderLab() {
     const el = $('#tab-lab');
     const i1 = D.i1, ext = D.ext;
-    let h = `<p class="note" style="margin:0">這一頁是「只記錄」的測試與參考名單，不是建議買的名單。11/23 起晨報的主要模型是 J1b（見「今日」與「持股」）；下面的 J1b 紙上模型是接續 2018 年回測的部位，用來對照。</p>`;
+    let h = `<p class="note" style="margin:0">這一頁只供對照，不是建議買的名單。下面的 J1b 紙上模型是接續 2018 年回測的部位；晨報實際公布的 J1b 名單看「今日」與「持股」。I1 測試名單與趨勢延續名單在 12/25 停用。</p>`;
     const j1 = D.j1b;
     if (j1) {
       const st = j1.stats || {}, g = j1.gate || {};

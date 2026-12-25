@@ -4,6 +4,16 @@
 artifact（`https://claude.ai/artifact/WV3mXs9MbnsLWQxFYjcaHQ`）的附檔裡，由四個排程每次取回執行；
 現在程式的正本在這個 repo，網頁附檔是發布處。
 
+## 現況（第 6 版，2026/12/25 起）
+
+- 晨報的 PDF、網頁、信件，以及收盤追蹤、週報，都由 `tools/brief.py` 從 J1b 正式帳本（`docs/data/j1b_live.json`）產生。
+- 排程怎麼做寫在 `docs_ops/`：`morning.md`（07:29）、`fallback.md`（08:40）、`close.md`（13:51）、`weekly.md`（週六 11:50）。收件人只寫在排程裡，不進 repo。
+- 21:51 夜間排程沿用原本的說明；它最後呼叫的 `tools/j1b_page.py` 會改用 `brief.py` 產生整份新版，失敗才退回第 5 版。
+- 除權息係數每晚由 `tools/j1b_track.py` 補到當天（證交所、櫃買）。
+- 停用：W4 新增與每週優化、趨勢延續名單、I1 測試名單。舊 W4 持股照原出場線走到賣出為止。
+
+以下是第 5 版以前的紀錄，`pipeline/` 目前只有夜間排程在用。
+
 ## 搬遷狀態
 
 | 階段 | 內容 | 狀態 |
